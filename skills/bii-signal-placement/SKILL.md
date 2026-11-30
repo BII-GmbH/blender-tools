@@ -19,6 +19,8 @@ earlier projects came from skipping steps 2, 4 and 7.
   user must have added under Preferences > File Paths > Asset Libraries. Check first:
   `sp.library_path(bpy.context, "", "Ks-Hauptsignal")[0]` is None: no library has the signals (or
   only an old one); tell the user `sp.missing_text(bpy.context, "", "Ks-Hauptsignal")` and stop.
+  Warn the user that the models in this library were provided by DB as part of their library, and
+  may only be used in DB-Rahmenvertrag projects.
 - Place, change and read signals only with `sp.place_signal`, `sp.configure_signal` and
   `sp.read_signal`: they load the model from that library, set the modifier and check every value.
 - **Terrain and track axes** of the BII Umgebung plugin: signals stand on the terrain and turn
