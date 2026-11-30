@@ -23,9 +23,12 @@ BII Tools also has [equipment rigs](plugins/bii_blender_tools/equipment/README.m
 
 `skills/` holds skills in the [Agent Skills](https://agentskills.io) format: each folder has a `SKILL.md` that tells an agent how to do a task in Blender with the plugins. Claude Code and Codex both read them.
 
-| Skill | Plugin | Task |
+| Skill | Needs | Task |
 | --- | --- | --- |
 | `bii-equipment-rig` | BII Tools 0.2.0 or newer | Rig a model and export it as dProB equipment (`.dequip`) |
+| `bii-plan-placement` | BII Import 0.5.0 or newer, BII Umgebung 1.30.0 or newer | Import, place, crop and check plans |
+| `bii-signal-placement` | BII Import 0.5.0 or newer, `DB_Signale.blend` of the BII asset library | Place configured DB signals from placed plans |
+| `bii-kabelkanal-placement` | BII Import 0.5.0 or newer, `Kabelkanäle.blend` of the BII asset library | Build the cable troughs (Kabelkanäle) of Kabeltiefbau plans |
 
 To use them:
 

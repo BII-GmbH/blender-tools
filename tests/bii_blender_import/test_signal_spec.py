@@ -64,7 +64,8 @@ class SpecTest(unittest.TestCase):
 
     def test_other_signals(self):
         cfg = spec.config("lf7", kennziffer=10)
-        self.assertEqual(spec.modifier_values("lf7", cfg), {"Kennziffer": 10, "Mast": True})
+        self.assertEqual(spec.modifier_values("lf7", cfg),
+                         {"Kennziffer": 10, "Lf6": 0, "Kennziffer Lf6": 0, "Mast": True})
         self.assertEqual(spec.config_from_modifier("lf7", {"Kennziffer": 99})["kennziffer"], 16)  # clamped
         with self.assertRaises(ValueError):
             spec.config("lf7", kennziffer=17)
@@ -74,6 +75,17 @@ class SpecTest(unittest.TestCase):
         self.assertEqual(spec.symbol_elements("ne3", spec.config("ne3", streifen=2))[-1], ("bake", 2))
         groups = {b.group for b in spec.BAUFORMEN}
         self.assertEqual(groups, set(spec.GROUPS))
+
+    def test_lf6_on_the_lf7_mast(self):
+        # plan symbol: foot, Lf 6 "9", Lf 7 "16" above it on one mast
+        cfg = spec.config("lf7", kennziffer=16, lf6="unten", kennziffer_lf6=9)
+        self.assertEqual(spec.symbol_elements("lf7", cfg)[2:], [("lf6",), ("lf7",)])
+        self.assertEqual(spec.symbol_elements("lf7", dict(cfg, lf6="oben"))[2:], [("lf7",), ("lf6",)])
+        self.assertEqual(spec.modifier_values("lf7", cfg)["Lf6"], 1)
+        self.assertEqual(spec.config_from_modifier("lf7", spec.modifier_values("lf7", cfg)), cfg)
+        self.assertFalse(spec.shown("lf7", "kennziffer_lf6", spec.config("lf7")))
+        self.assertTrue(spec.shown("lf7", "kennziffer_lf6", cfg))
+        self.assertEqual(spec.object_name("lf7", cfg), "Geschwindigkeitssignal 160 km/h mit Lf6 90 km/h darunter Lf7/Lf6")
 
     def test_object_names(self):
         n = spec.object_name
@@ -116,6 +128,25 @@ class SymbolsTest(unittest.TestCase):
                 els = spec.option_symbol("ks_haupt", e.key, v, cfg)
                 if els:
                     symbols.draw(els, 32)
+
+    def test_sh1_part_below_the_fill(self):
+        # plan symbol (signal ZU8): half filled Ks head, then the Sh 1 part with two empty fields
+        # inside the same, longer outline; the fill stays above it
+        plain = symbols.build([("ks_head", "bell", "half", False)])
+        sh = symbols.build([("ks_head", "bell", "half", True)])
+        self.assertAlmostEqual(sh.bounds()[3] - plain.bounds()[3], symbols.SH_PART, places=3)
+        g = sh.gray(200, 1)                                   # rows from the bottom
+        col = sh.pixel(2.5, 0, 200)[0]                             # right half, where the fill is
+        rows = [sh.pixel(0, y, 200)[1] for y in (symbols.SH_PART * 0.25, symbols.SH_PART * 0.75, 8.0)]
+        fields = [g[200 - int(round(r)), int(round(col))] for r in rows]
+        self.assertGreater(fields[0], 0.5)                     # Sh 1 fields empty
+        self.assertGreater(fields[1], 0.5)
+        self.assertLess(fields[2], 0.5)                        # head above: filled
+
+    def test_zs2_and_ne2(self):
+        self.assertEqual(spec.symbol_elements("zs2", spec.config("zs2")), [("square", True)])
+        self.assertEqual(spec.symbol_elements("ne2", spec.config("ne2"))[-1], ("ne2",))
+        self.assertEqual(spec.symbol_elements("ne2", spec.config("ne2"))[0], ("foot",))
 
     def test_deterministic(self):
         els = spec.symbol_elements("hv_mehr", spec.config("hv_mehr", zs3="licht", kopf="zs7"))
