@@ -21,6 +21,10 @@ earlier projects came from skipping steps 2, 4 and 7.
   only an old one); tell the user `sp.missing_text(bpy.context, "", "Ks-Hauptsignal")` and stop.
   Warn the user that the models in this library were provided by DB as part of their library, and
   may only be used in DB-Rahmenvertrag projects.
+- The new signals are usually red, but plans differ. Check the key, and `plan_api.plan_colors(plan)`
+  for the colors the plan uses. If the signals have another color, pass it as `color=` (a name, an RGB
+  value such as `(0.8, 0, 0.4)` or `"#cc0066"`, or a list) to `vector_symbols`,
+  `symbols_without_signal`, `color_clusters`, `groups_without_signal` and `symbol_features`.
 - Place, change and read signals only with `sp.place_signal`, `sp.configure_signal` and
   `sp.read_signal`: they load the model from that library, set the modifier and check every value.
 - **Terrain and track axes** of the BII Umgebung plugin: signals stand on the terrain and turn

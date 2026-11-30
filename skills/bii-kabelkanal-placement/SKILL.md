@@ -23,6 +23,12 @@ right as the sheets under them: place and check the sheets first.
   unless the user asks for them. Consult the sheet's key to validate those color codes. The rest of
   this document talks about "red" lines and other markings; look for another color for Rückbau, or if
   the key differs.
+- Colors are never fixed: every function takes `color=` as a name (`"red"`, `"orange"`, ...), an RGB
+  value (`(0.65, 0.32, 0)`, `"#a65200"`) or a list of them. `plan_api.plan_colors(sheet)` lists the
+  stroke colors of a sheet with the length of their lines. Look at the key (a crop of the legend,
+  `plan_api.crop_image`), match each kind of trough to one of these colors, and use that
+  exact RGB value: one sheet can draw several kinds in different shades of orange. Note the colors
+  you chose in the report.
 
 ## 1. Import the KTB sheets
 
@@ -56,9 +62,13 @@ result = {"marks": [m[2] for m in marks], "km": report[:2],
 
 ```python
 sheets = [o for o in plan_api.plans(bpy.context.scene) if o.name.startswith("KTB_")]
-out = plan_api.build_kabelkanal(sheets, name="Kabelkanal Neubau", z=-1.0)
-obj = out.pop("object")
-result = out          # lines, length_m, schaechte, modifier, note
+KINDS = {"Kabelkanal Neubau": "red",              # the colors the key gives, e.g. (1, 0, 0)
+         "Kabelkanal Rückbau": (0.65, 0.32, 0)}  # example value; leave out kinds the sheets do not have
+result = {}
+for name, color in KINDS.items():
+    out = plan_api.build_kabelkanal(sheets, name=name, z=-1.0, color=color)
+    out.pop("object")
+    result[name] = out    # lines, length_m, schaechte, modifier, note
 ```
 
 `z` is the height of the mesh (default 1 m below the origin, as in earlier projects; ask when the
@@ -67,12 +77,14 @@ the user (no asset library with the node group).
 
 ## 4. Check
 
-**Coverage of the red lines.** Every red line of a sheet's drawing should lie within about 1 m of a
-trough. Red lines far from every trough are troughs that were missed, or leader lines, dimension
+**Coverage of the lines.** Run this once for each built object, with the color it was built from.
+Every line of that color in a sheet's drawing should lie within about 1 m of a trough. Red lines far from every trough are troughs that were missed, or leader lines, dimension
 lines and symbols, so a coverage well below 1 is normal; the places in `far` tell which:
 
 ```python
 import numpy as np
+obj, COLOR = bpy.data.objects["Kabelkanal Neubau"], "red"     # one built object and its color
+match = plan_vector.color_test(COLOR)
 me = obj.data
 A = np.array([me.vertices[e.vertices[0]].co.xy for e in me.edges])
 B = np.array([me.vertices[e.vertices[1]].co.xy for e in me.edges])
@@ -89,7 +101,7 @@ for plan in sheets:
     step = plan_vector.point_per_m(plan.bii_plan.massstab)      # a point every meter
     pts = []
     for p, q, col in plan_vector.strokes(path, curves=True):
-        if plan_vector.COLORS["red"](*col) and max(p[0], q[0]) < right:
+        if match(*col) and max(p[0], q[0]) < right:
             n = int(np.hypot(q[0] - p[0], q[1] - p[1]) / step)
             if n < 3:
                 continue  # pieces shorter than 3 m: mostly red text
@@ -140,4 +152,4 @@ missing. Do not change the sheets' placement for it.
 
 For each sheet: km marks used, residuals, whether `fit_to_plans` moved it, and the coverage. For
 the mesh: length, number of Schächte, whether the modifier is set, the places that are uncertain
-(with coordinates), and that Mitnutzung (black) and Rückbau (orange) were not built.
+(with coordinates), the color used for each kind, and that Mitnutzung was not built unless asked.

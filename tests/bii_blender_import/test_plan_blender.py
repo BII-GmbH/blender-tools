@@ -270,6 +270,33 @@ class FbxExportTest(unittest.TestCase):
         self.assertEqual(nodes[import_plan.EXPORT_SHADER].inputs["Alpha"].default_value, 1.0)
         self.assertEqual(nodes.active, tex)
 
+
+class PlanColorTest(unittest.TestCase):
+    """Colored ink on a scan in any color the plan's key gives."""
+
+    def setUp(self):
+        bpy.ops.wm.read_homefile(use_empty=True)
+        self._dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        png = os.path.join(self._dir.name, "Signallageplan.png")
+        image = Image.new("RGB", (600, 400), (255, 255, 255))
+        ImageDraw.Draw(image).rectangle((100, 100, 130, 140), fill=(255, 128, 0))
+        image.save(png, dpi=(300, 300))
+        bpy.ops.import_image.bii_plan(filepath=png, massstab=1000)
+        self.plan = bpy.context.view_layer.objects.active
+
+    def tearDown(self):
+        bpy.ops.wm.read_homefile(use_empty=True)
+        self._dir.cleanup()
+
+    def test_any_color(self):
+        from bii_blender_import import plan_api
+        self.assertEqual(plan_api.color_clusters(self.plan, "red"), [])
+        for color in ((255, 128, 0), "#ff8000", "orange", ["red", (1, 0.5, 0)]):
+            self.assertEqual(len(plan_api.color_clusters(self.plan, color)), 1, color)
+        colors = plan_api.plan_colors(self.plan)
+        self.assertEqual(colors[0][0], (1.0, 0.5, 0.0))
+
+
 class SeveralPlansTest(PlanImportTest):
     """The sidebar with several plans selected edits all of them."""
 

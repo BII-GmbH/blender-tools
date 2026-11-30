@@ -137,12 +137,11 @@ class PlanVectorTest(unittest.TestCase):
                     self.assertTrue(signal_spec.valid(bauform, signal_spec.config(bauform, **cfg)))
 
 
-def make_signals_pdf(path):
+def make_signals_pdf(path, red=(230, 0, 0)):
     """a sheet with masts pointing up the page: a Ks-Hauptsignal (bell, half filled, Zs 1 above, light beside),
     a mast with Lf 6 and Lf 7 (numbers 9 and 16), and a long line with a wide bar (no signal)"""
     doc = raw.FPDF_CreateNewDocument()
     page = raw.FPDFPage_New(doc, 0, 600.0, H)
-    red = (230, 0, 0)
 
     def at(foot, s, t):
         """the point s mm up the mast and t mm to the right of it"""
@@ -255,12 +254,12 @@ def text(doc, page, s, x, y, size=8.0):
     raw.FPDFPage_InsertObject(page, obj)
 
 
-def make_ktb_pdf(path):
+def make_ktb_pdf(path, red=(255, 0, 0)):
     """a Kabeltiefbau sheet at 1:1000: hectometer marks 100 m apart along a track, a trough (two red
     lines 0.5 mm apart with a bend), a dashed red Gleisquerung, two red Schächte and a filled red quad"""
     doc = raw.FPDF_CreateNewDocument()
     page = raw.FPDFPage_New(doc, 0, 900.0, H)
-    red, gray, black = (255, 0, 0), (152, 152, 152), (0, 0, 0)
+    gray, black = (152, 152, 152), (0, 0, 0)
     hm = 100 * plan_vector.point_per_m(1000)
     marks = [(80 + i * hm, 200.0) for i in range(3)]
     raw.FPDFPage_InsertObject(page, path_of([(40, 200), (860, 200)], black))
@@ -289,3 +288,38 @@ def make_ktb_pdf(path):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ColorTest(unittest.TestCase):
+    """Colors are never fixed: names, RGB values and lists of them."""
+
+    def test_color_test(self):
+        t = plan_vector.color_test
+        self.assertTrue(t("red")(1, 0, 0))
+        self.assertTrue(t((255, 128, 0))(1, 0.5, 0))
+        self.assertTrue(t("#ff8000")(0.97, 0.53, 0.03))
+        self.assertFalse(t((1, 0.5, 0))(1, 0.75, 0))               # another shade of orange
+        self.assertTrue(t(["red", (1, 0.75, 0)])(1, 0.75, 0))
+        self.assertTrue(t(lambda r, g, b: g > 0.9)(0, 1, 0))
+        with self.assertRaisesRegex(ValueError, "unknown color"):
+            t("purple")
+
+    def test_signals_in_another_color(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "slp.pdf")
+            make_signals_pdf(path, red=(200, 0, 120))
+            self.assertFalse([s for s in plan_vector.symbols(path, "red") if s["kind"] == "mast"])
+            masts = [s for s in plan_vector.symbols(path, "#c80078") if s["kind"] == "mast"]
+            self.assertGreaterEqual(len(masts), 2)
+            found = [plan_vector.classify(path, s["foot"], s["axis"], (200, 0, 120))[0] for s in masts]
+            self.assertIn([("lf7", {"kennziffer": 16, "lf6": "unten", "kennziffer_lf6": 9})], found)
+            self.assertEqual(plan_vector.stroke_colors(path)[0][0], (0.78, 0.0, 0.47))
+
+    def test_troughs_in_another_color(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "ktb.pdf")
+            make_ktb_pdf(path, red=(166, 82, 0))
+            self.assertEqual(plan_vector.trough_lines(path, "red"), [])
+            self.assertTrue(plan_vector.trough_lines(path, (0.65, 0.32, 0)))
+            self.assertEqual(len(plan_vector.schacht_marks(path, color="orange")), 2)
+            self.assertIn((0.65, 0.32, 0.0), [c for c, _ in plan_vector.stroke_colors(path)])

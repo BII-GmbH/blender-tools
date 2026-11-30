@@ -1,14 +1,15 @@
 """Signal symbols and cable troughs in the vector drawing of a PDF plan (pypdfium2, no bpy).
 
 A Signallageplan draws its symbols as straight strokes. Two patterns are found here, in one
-colour (red for the new signals):
+colour (red for the new signals by default; any colour, see color_test):
 - a symbol on a mast: a short bar (the foot) across the end of a longer line (the leader); the
   foot point is the end of the leader, the head lies along the leader; classify() reads which
   signal it is from the shapes along the mast;
 - a Vorsignalbake (Ne 3): a narrow plate of two parallel lines about 8 mm long with diagonal
   stripes inside and a short support bar at one end.
-A Kabeltiefbau plan draws new cable troughs as two parallel red lines, Gleisquerungen as red dashed
-lines and Schächte as small red quads; km_marks() reads the hectometer marks to place the sheet.
+A Kabeltiefbau plan draws cable troughs as two parallel lines, Gleisquerungen as dashed lines and
+Schächte as small quads, each kind (Neubau, Rückbau, ...) in its own colour, which the sheet's key
+tells (plan_colors lists them); km_marks() reads the hectometer marks to place the sheet.
 Coordinates are PDF points, y down from the top of the page (unit 'PDF' of plan_api).
 """
 
@@ -18,9 +19,64 @@ import math
 import os
 import re
 
+# Named colours (r, g, b from 0 to 1). Plans are not consistent: where a sheet's key uses another
+# shade, pass its RGB value instead (color_test).
 COLORS = {"red": lambda r, g, b: r > 0.6 and g < 0.45 and b < 0.45 and r - g > 0.5,
-          "blue": lambda r, g, b: b > 0.6 and r < 0.45,
+          "orange": lambda r, g, b: r > 0.55 and 0.2 <= g <= 0.8 and b < 0.35 and r - g > 0.15 and g - b > 0.15,
+          "yellow": lambda r, g, b: r > 0.7 and g > 0.7 and b < 0.35,
+          "green": lambda r, g, b: g > 0.5 and r < 0.45 and b < 0.45,
+          "cyan": lambda r, g, b: g > 0.6 and b > 0.6 and r < 0.4,
+          "blue": lambda r, g, b: b > 0.6 and r < 0.45 and g < 0.6,
+          "magenta": lambda r, g, b: r > 0.6 and b > 0.6 and g < 0.4,
+          "gray": lambda r, g, b: max(r, g, b) - min(r, g, b) < 0.08 and 0.25 <= max(r, g, b) < 0.9,
           "black": lambda r, g, b: max(r, g, b) < 0.25}
+TOLERANCE = 0.08    # how far (per channel, 0 to 1) a colour may be from an RGB value given as color
+
+
+def _rgb_value(color):
+    """(r, g, b) from 0 to 1 of "#rrggbb" or a tuple from 0 to 1 or 0 to 255, else None"""
+    if isinstance(color, str):
+        s = color.strip()
+        if re.fullmatch(r"#[0-9a-fA-F]{6}", s):
+            return tuple(int(s[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+        return None
+    if isinstance(color, (tuple, list)) and len(color) == 3 and all(
+            isinstance(v, (int, float)) and not isinstance(v, bool) for v in color):
+        scale = 255.0 if max(color) > 1.0 else 1.0
+        return tuple(float(v) / scale for v in color)
+    return None
+
+
+def color_test(color, tolerance=TOLERANCE):
+    """A test f(r, g, b) -> bool (channels from 0 to 1) for color: a name of COLORS, an RGB value
+    ((1, 0.5, 0), (255, 128, 0) or "#ff8000", matched within tolerance per channel), a list of
+    these (any of them), or a function f(r, g, b) itself."""
+    if callable(color):
+        return color
+    rgb = _rgb_value(color)
+    if rgb is not None:
+        return lambda r, g, b: abs(r - rgb[0]) <= tolerance and abs(g - rgb[1]) <= tolerance \
+            and abs(b - rgb[2]) <= tolerance
+    if isinstance(color, str):
+        if color.strip().lower() in COLORS:
+            return COLORS[color.strip().lower()]
+        raise ValueError(f"unknown color {color!r}: use one of {', '.join(COLORS)}, an RGB value such as "
+                         "(1, 0.5, 0) or '#ff8000', or a list of them")
+    if isinstance(color, (tuple, list)) and color:
+        tests = [color_test(c, tolerance) for c in color]
+        return lambda r, g, b: any(t(r, g, b) for t in tests)
+    raise ValueError(f"unknown color {color!r}")
+
+
+def stroke_colors(path, page_index=0, min_length_mm=5.0):
+    """[((r, g, b), length in mm)] of the stroke colours of a page, longest first, colours rounded
+    to 2 decimals; colours with less than min_length_mm of lines are left out. To find the
+    colour a sheet's key gives for a kind of line, and to pass it as color."""
+    total = {}
+    for p, q, col in strokes(path, page_index, curves=True):
+        key = tuple(round(c, 2) for c in col)
+        total[key] = total.get(key, 0.0) + math.dist(p, q) / MM
+    return sorted(((c, round(n, 1)) for c, n in total.items() if n >= min_length_mm), key=lambda t: -t[1])
 MM = 72 / 25.4      # PDF points per mm
 
 
@@ -275,7 +331,7 @@ def symbols(path, color="red", page_index=0):
     "mast": a symbol on a mast with a foot bar; bent masts have a "base" where the straight mast starts.
     "free": a head without foot bar and mast (e.g. on a signal bridge), "base" = foot. Pass base on to
     classify()."""
-    test = COLORS[color]
+    test = color_test(color)
     segs = [(a, b) for a, b, col in strokes(path, page_index) if test(*col)]
     masts = mast_symbols(segs)
     masts += [m for m in bent_masts(segs) if all(math.dist(m["foot"], o["foot"]) > 0.5 * MM for o in masts)]
@@ -374,7 +430,7 @@ def _split(pieces, fills):
 @functools.lru_cache(maxsize=8)
 def _colour_grid(path, page_index, mtime, color, cell=30.0):
     """{(i, j): [(item, stroke, fill)]}: the paths of one colour by the grid cells (cell points) they touch"""
-    test = COLORS[color]
+    test = color_test(color)
     grid = {}
     for item in _read(path, page_index, mtime)[2]:
         stroke, fill = bool(item["stroke"] and test(*item["stroke"])), bool(item["fill"] and test(*item["fill"]))
@@ -692,7 +748,7 @@ def _colour_segments(path, color, page_index):
     """numpy array (N, 4) x0 y0 x1 y1 of the stroked segments of one colour left of the title block,
     and that x"""
     import numpy as np
-    test = COLORS[color]
+    test = color_test(color)
     right = drawing_right(path, page_index)
     segs = [(p[0], p[1], q[0], q[1]) for p, q, col in strokes(path, page_index, curves=True)
             if test(*col) and max(p[0], q[0]) < right and math.dist(p, q) > 1e-3]
@@ -876,7 +932,7 @@ def schacht_marks(path, massstab=1000.0, color="red", page_index=0, min_size=0.8
     is at least min_size m."""
     _w, _h, paths, _texts = read_page(path, page_index)
     right = drawing_right(path, page_index)
-    test = COLORS[color]
+    test = color_test(color)
     quads, filled = [], []
     for item in paths:
         segs = item["segs"]

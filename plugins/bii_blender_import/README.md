@@ -183,8 +183,10 @@ plan_api.georeference(plan, [(u, v, easting, northing), ...], 'IMAGE', crs='DB_R
 plan_api.find_grid(plan)                            # grid crosses found on the original file
 plan_api.place_from_grid(plan, [(box_id, 3589300), ...])  # numbers read on grid_labels() images
 plan_api.validate(plan)                             # ok, problems, notes: all checks in one call
-plan_api.vector_symbols(plan)                       # PDF: red signal symbols (feet, signals), Ne 3 boards
-plan_api.groups_without_signal(plan)               # red symbol groups with no placed signal at them
+plan_api.plan_colors(plan)                          # the colors the plan uses, to match with its key
+plan_api.vector_symbols(plan)                       # PDF: signal symbols (feet, signals), Ne 3 boards; red by default
+plan_api.vector_symbols(plan, color=(0.8, 0, 0.4))  # in the color the plan's key gives
+plan_api.groups_without_signal(plan)               # symbol groups with no placed signal at them
 plan_api.align_to_scene(plan, [(u, v, (x, y, z)), ...], 'PDF')  # points onto scene points
 plan_api.attach_to_neighbor(plan, other, [(u1, v1), (u2, v2)], [(u1, v1), (u2, v2)], 'IMAGE')
 plan_api.align_by_km(plan, [(u, v, "5,3"), (u, v, "5,4")], strecke="5240")
@@ -195,6 +197,8 @@ for r in plan_api.check_placement(plan):            # dicts: shift, distance, sc
     print(plan_api.describe(r))
 plan_api.overlay(plan, other, center_xy, "check.png")  # red: plan, blue: other plan or "TRACKS"
 ```
+
+Plans are not consistent in their colors. Every function with a `color` argument takes a name (`"red"`, `"orange"`, `"yellow"`, `"green"`, `"cyan"`, `"blue"`, `"magenta"`, `"gray"`, `"black"`), an RGB value (`(1, 0.5, 0)`, `(255, 128, 0)` or `"#ff8000"`), or a list of them. An RGB value matches colors within 0.08 per channel on a PDF drawing and within 40 of 255 on a scan. `plan_colors(plan)` lists the colors a plan uses: on a PDF drawing each stroke color with the length of its lines, on a scan the colored pixels in steps of 1/8. Compare them with the plan's key and pass the one it gives. Red is only the default.
 
 A plan placed by its grid is not moved by `align_to_scene`, `attach_to_neighbor` or `align_by_km` unless they get `force=True`. `plan_api.placement(plan)` says how a plan was placed last (method, numbers, residuals). `validate()` checks the Maßstab and residuals, that every coordinate number used lies on its own grid line, the Kilometrierung residuals, the overlaps with the other plans (a sheet that overlaps no plan while its neighbors lie close is suspicious), the drawings against plans and track axes, and that the plan lies above the terrain.
 
@@ -217,7 +221,7 @@ All sheets of a chain should have the same Maßstab; Attach warns otherwise.
 
 ### Cable troughs (Kabelkanäle)
 
-Kabeltiefbau plans (KTB) draw the new cable troughs in red: a trough as two parallel lines about 0.5 mm apart, a Gleisquerung (crossing under the tracks) as a dashed line, a Schacht as a small outlined rectangle. Troughs in black (Mitnutzung, existing ones that are used) and orange (Rückbau, removed) are not built. The functions read the PDF's drawing, not the image:
+Kabeltiefbau plans (KTB) draw a cable trough as two parallel lines about 0.5 mm apart, a Gleisquerung (crossing under the tracks) as a dashed line, a Schacht as a small outlined rectangle. Each kind has its own color, which the sheet's key gives: often red for new troughs (Neubau), orange for removed ones (Rückbau) and black for existing ones that are used (Mitnutzung), but plans differ, and one sheet can use several shades of orange for different things. Read the key, find its colors with `plan_colors(plan)`, and build each kind with its own color and object. The functions read the PDF's drawing, not the image:
 
 ```python
 from bl_ext.user_default.bii_blender_import import plan_api
@@ -227,13 +231,14 @@ plan_api.fit_to_plans(plan)                         # then onto the plans placed
 plan_api.kabel_lines(plan)                          # centre lines of troughs and Gleisquerungen, world
 plan_api.schacht_marks(plan)                        # Schächte: (world point, (short, long) in m)
 out = plan_api.build_kabelkanal(sheets)             # one mesh "Kabelkanal Neubau" from all placed sheets
+plan_api.build_kabelkanal(sheets, name="Kabelkanal Rückbau", color=(0.65, 0.32, 0))  # the key's Rückbau color
 ```
 
 - `km_marks(plan)` reads the hectometer labels ("55,3") and the small circle on the track that belongs to each, in PDF points. A sheet that shows several Strecken uses the longest run of labels; `km_range=(55.0, 58.0)` picks one.
 - `build_kabelkanal(plans, name, z=-1.0, merge=0.8)` merges the lines of overlapping sheets (parts within `merge` m of a line already there are dropped, line ends within 1.5 m of another line are joined to it) and builds an edge mesh at height `z`. Every Schacht is a vertex on its trough with the point attributes `Schacht` (size x, y and a height of 2 m; the rectangle is a symbol, so each side is at least 0.8 m) and `Schacht Rotation` (along the trough). The mesh gets the Geometry Nodes group `Kabelkanäle` from `Kabelkanäle.blend` of the first asset library that has it, with Generate Schotter on and Schacht Size and Schacht Rotation set to the attributes. Without such a library the mesh has no modifier and `out["note"]` says so. An object of the same name is replaced.
 - `plan_vector.trough_lines(path)`, `km_marks(path)` and `schacht_marks(path)` do the same on a PDF file without Blender, in PDF points.
 
-Check the result: red lines of labels and symbols can turn up as short troughs, and a trough drawn with another gap is missed. The skill `bii-kabelkanal-placement` describes the checks.
+Check the result: lines of labels and symbols in the same color can turn up as short troughs, and a trough drawn with another gap is missed. The skill `bii-kabelkanal-placement` describes the checks.
 
 The plan import uses [Pillow](https://python-pillow.org/) (MIT-CMU) for images and [pypdfium2](https://github.com/pypdfium2-team/pypdfium2) (Apache-2.0 / BSD-3-Clause, PDFium BSD-3-Clause) for PDF files.
 

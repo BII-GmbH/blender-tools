@@ -289,9 +289,64 @@ def _rgb(obj):
         return np.asarray(im.convert("RGB"))
 
 
+# Named colours on a plan's pixels (r, g, b from 0 to 255, numpy arrays). Scans are less exact than
+# vector drawings: an RGB value given as color matches within PIXEL_TOLERANCE per channel.
 COLORS = {"red": lambda r, g, b: (r > 150) & (g < 120) & (b < 120) & (r - g > 60),
+          "orange": lambda r, g, b: (r > 150) & (g >= 50) & (g <= 200) & (b < 100) & (r - g > 40) & (g - b > 40),
+          "yellow": lambda r, g, b: (r > 170) & (g > 170) & (b < 100),
+          "green": lambda r, g, b: (g > 120) & (r < 120) & (b < 120) & (g - r > 40),
+          "cyan": lambda r, g, b: (g > 150) & (b > 150) & (r < 110),
           "blue": lambda r, g, b: (b > 150) & (r < 120) & (b - r > 60),
-          "green": lambda r, g, b: (g > 120) & (r < 120) & (b < 120) & (g - r > 40)}
+          "magenta": lambda r, g, b: (r > 150) & (b > 150) & (g < 110),
+          "gray": lambda r, g, b: ((np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)) < 20)
+          & (np.maximum(np.maximum(r, g), b) >= 64) & (np.maximum(np.maximum(r, g), b) < 230),
+          "black": lambda r, g, b: np.maximum(np.maximum(r, g), b) < 64}
+PIXEL_TOLERANCE = 40
+
+
+def color_mask(r, g, b, color, tolerance=PIXEL_TOLERANCE):
+    """Boolean mask of the pixels (int arrays from 0 to 255) of color: a name of COLORS, an RGB
+    value ((1, 0.5, 0), (255, 128, 0) or "#ff8000", within tolerance per channel), a list of
+    these, or a function f(r, g, b) on the arrays."""
+    from . import plan_vector
+    if callable(color):
+        return color(r, g, b)
+    rgb = plan_vector._rgb_value(color)
+    if rgb is not None:
+        R, G, B = (v * 255.0 for v in rgb)
+        return (np.abs(r - R) <= tolerance) & (np.abs(g - G) <= tolerance) & (np.abs(b - B) <= tolerance)
+    if isinstance(color, str):
+        if color.strip().lower() in COLORS:
+            return COLORS[color.strip().lower()](r, g, b)
+        raise ValueError(f"unknown color {color!r}: use one of {', '.join(COLORS)}, an RGB value such as "
+                         "(1, 0.5, 0) or '#ff8000', or a list of them")
+    if isinstance(color, (tuple, list)) and color:
+        mask = color_mask(r, g, b, color[0], tolerance)
+        for c in color[1:]:
+            mask = mask | color_mask(r, g, b, c, tolerance)
+        return mask
+    raise ValueError(f"unknown color {color!r}")
+
+
+def plan_colors(obj, min_share=0.0005):
+    """The colours a plan uses, to match them with its key and pass the right one as color:
+    on a PDF drawing [((r, g, b) from 0 to 1, length of lines in mm)] of its strokes; on a scan
+    [((r, g, b), share of the pixels)] of its colored (not gray) pixels, in steps of 1/8,
+    min_share and more. Longest or most first."""
+    from . import plan_vector
+    if _vector_page(obj):
+        return plan_vector.stroke_colors(pdf_path(obj), obj.bii_plan.page - 1)
+    rgb = _rgb(obj).astype(np.int16)
+    sat = rgb.max(axis=2) - rgb.min(axis=2)
+    colored = rgb[sat >= 60]
+    if not len(colored):
+        return []
+    q = np.clip((colored + 16) // 32, 0, 8)
+    keys, counts = np.unique(q[:, 0] * 81 + q[:, 1] * 9 + q[:, 2], return_counts=True)
+    total = rgb.shape[0] * rgb.shape[1]
+    out = [((round(min(1.0, k // 81 / 8), 2), round(min(1.0, k // 9 % 9 / 8), 2), round(min(1.0, k % 9 / 8), 2)),
+            round(n / total, 5)) for k, n in zip(keys, counts) if n / total >= min_share]
+    return sorted(out, key=lambda t: -t[1])
 
 
 def color_clusters(obj, color="red", join=0.002, min_size=0.0005):
@@ -303,7 +358,7 @@ def color_clusters(obj, color="red", join=0.002, min_size=0.0005):
     pg = obj.bii_plan
     rgb = _rgb(obj)
     r, g, b = (rgb[..., i].astype(np.int16) for i in range(3))
-    mask = COLORS[color](r, g, b)
+    mask = color_mask(r, g, b, color)
     h, w = mask.shape
     k = max(1, int(join / (pg.width / w)))
     hh, ww = -(-h // k), -(-w // k)
@@ -458,7 +513,7 @@ def symbol_features(obj, foot, head, unit='IMAGE', color="red", rgb=None):
     pg = obj.bii_plan
     if rgb is None:
         rgb = _rgb(obj)
-    mask = COLORS[color](rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int))
+    mask = color_mask(rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int), color)
     w = mask.shape[1]
     px_per_mm = w / (pg.width * 1000.0)
     f = from_sheet(obj, *to_sheet(obj, *foot, unit), 'IMAGE')
