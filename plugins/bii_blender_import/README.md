@@ -99,7 +99,13 @@ Check Placement (for a flat plan) compares the plan's drawing with the flat plan
 
 ### FBX export
 
-File > Export > FBX exports plans with their image as texture. Use Path Mode Copy and Embed Textures (the button next to Path Mode) to put the image into the FBX file. The plan's material has a second shader for this, a Principled BSDF with the image as Base Color, on a Material Output that is not the active one; Blender keeps drawing the plan's own shader. Opacity and Background are not exported. The image keeps the alpha that marks the paper, so some programs show the paper transparent. Plans imported with an older version get the export shader when the file is opened.
+File > Export > FBX exports plans with their image as texture. Use Path Mode Copy and Embed Textures (the button next to Path Mode) to put the image into the FBX file. The plan's material has a second shader for this, a Principled BSDF with the image as Base Color, on a Material Output that is not the active one; Blender keeps drawing the plan's own shader.
+
+FBX has no shader, so Opacity and Background go into the exported image itself. Click Bake for Export in the sidebar (N) > BII Plan before exporting, with one or several plans selected. It writes `<material>_export.png` next to the plan's PNG (packed, if the plan's image is packed) with the plan as Blender shows it in Rendered view: the paper as opaque as Background sets it, lines and colors as they tint the scene, all of it faded by Opacity. Blender keeps drawing the plan's own image, so the bake costs nothing while you work.
+
+The sidebar shows whether the export images are up to date. After changing Opacity or Background, or the resolution, bake again. Without a bake the export takes the plan's image as it is.
+
+Whether the receiving program uses the image's transparency depends on its FBX import and its material. Plans imported with an older version get the export shader when the file is opened.
 
 ### Georeference
 

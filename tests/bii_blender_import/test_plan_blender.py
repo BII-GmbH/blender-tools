@@ -9,6 +9,7 @@ import unittest
 
 try:
     import bpy
+    import numpy as np
     from PIL import Image, ImageDraw
 except ImportError as e:  # pragma: no cover
     raise unittest.SkipTest(f"needs Blender and Pillow: {e}")
@@ -167,6 +168,84 @@ class FbxExportTest(unittest.TestCase):
         self.assertAlmostEqual(max(u for u, _ in uvs), 1.0, places=4)
         self.assertAlmostEqual(min(v for _, v in uvs), 0.0, places=4)
 
+    def _export_and_import(self):
+        fbx = os.path.join(self._dir.name, "plan.fbx")
+        bpy.ops.export_scene.fbx(filepath=fbx, use_selection=True, path_mode='COPY',
+                                 embed_textures=True)
+        bpy.ops.wm.read_homefile(use_empty=True)
+        bpy.ops.import_scene.fbx(filepath=fbx)
+        obj = next(o for o in bpy.data.objects if o.type == 'MESH')
+        return next(n for n in obj.material_slots[0].material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED')
+
+    def test_bake_pixels(self):
+        gray = np.array([[255, 0, 128]], dtype=np.uint8)
+        la = import_plan.bake_pixels(gray, 1.0, 0.0)
+        self.assertEqual(la[0, 0, 1], 0)                    # Background 0: paper vanishes
+        self.assertEqual(tuple(la[0, 1]), (0, 255))         # black stays black and opaque
+        self.assertEqual(tuple(import_plan.bake_pixels(gray, 1.0, 1.0)[0, 0]), (255, 255))  # paper
+        mid = import_plan.bake_pixels(gray, 0.5, 0.5)[0, 2]
+        m = 128 / 255
+        alpha = 1 - 0.5 * m
+        self.assertAlmostEqual(mid[1] / 255, alpha * 0.5, delta=0.01)   # Opacity scales the alpha
+        self.assertAlmostEqual(mid[0] / 255, (m - 0.5 * m) / alpha, delta=0.01)
+        red = import_plan.bake_pixels(np.array([[[255, 0, 0]]], dtype=np.uint8), 1.0, 0.0)
+        self.assertEqual(tuple(red[0, 0]), (255, 0, 0, 255))
+
+    def test_bake_has_no_light_outline(self):
+        # a red line on white paper, Background 0: the paper around it is transparent and has
+        # the line's color, so filtering the texture does not lighten the line's edge
+        sheet = np.full((3, 20, 3), 255, dtype=np.uint8)
+        sheet[:, 5] = (255, 0, 0)
+        px = import_plan.bake_pixels(sheet, 1.0, 0.0)
+        self.assertEqual(tuple(px[1, 5]), (255, 0, 0, 255))
+        self.assertEqual(tuple(px[1, 7]), (255, 0, 0, 0))            # 2 px away: line color, transparent
+        self.assertEqual(tuple(px[1, 19]), (0, 0, 0, 0))             # far away: black, transparent
+        gray = import_plan.bake_pixels(np.full((4, 4), 255, dtype=np.uint8), 1.0, 0.0)
+        self.assertEqual(int(gray[..., 0].max()), 0)                 # no white under the paper
+
+    def test_bake_keeps_blender_drawing_the_plan(self):
+        pg = self.plan.bii_plan
+        self.assertFalse(import_plan.export_baked(self.plan))
+        pg.background = 0.5
+        self.assertEqual(bpy.ops.bii_plan.bake_export(), {'FINISHED'})
+        self.assertTrue(import_plan.export_baked(self.plan))
+        nodes = pg.material.node_tree.nodes
+        self.assertNotEqual(nodes[import_plan.EXPORT_IMAGE].image, pg.image)
+        self.assertEqual(nodes.active.image, pg.image)                  # Solid view keeps the plan
+        self.assertEqual(pg.image.alpha_mode, 'NONE')                   # unchanged by the bake
+        pg.opacity = 0.7
+        self.assertFalse(import_plan.export_baked(self.plan))           # out of date again
+
+    def test_fbx_has_partial_opacity_and_background(self):
+        pg = self.plan.bii_plan
+        pg.opacity = 0.6
+        pg.background = 0.5
+        bpy.ops.bii_plan.bake_export()
+        bsdf = self._export_and_import()
+        self.assertTrue(bsdf.inputs["Alpha"].is_linked)
+        image = bsdf.inputs["Alpha"].links[0].from_node.image
+        w, h = image.size
+        px = np.array(image.pixels[:], dtype=np.float32).reshape(h, w, 4)  # row 0 at the bottom
+        paper = px[h - 20, 20]
+        line = px[h - 201, w // 2]
+        self.assertAlmostEqual(paper[3], 0.6 * 0.5, delta=0.02)          # half the paper, faded
+        self.assertAlmostEqual(line[3], 0.6, delta=0.03)                 # the red line, faded
+        self.assertGreater(line[0], 0.7)
+        self.assertLess(line[1], 0.1)
+
+    def test_older_export_shader_gets_its_own_image(self):
+        mat = self.plan.bii_plan.material
+        nodes = mat.node_tree.nodes
+        nodes.remove(nodes[import_plan.EXPORT_IMAGE])
+        tex = next(n for n in nodes if n.type == 'TEX_IMAGE')
+        mat.node_tree.links.new(tex.outputs["Color"], nodes[import_plan.EXPORT_SHADER].inputs["Base Color"])
+        nodes[import_plan.EXPORT_SHADER].inputs["Alpha"].default_value = 0.4  # set by an earlier build
+        import_plan._add_export_shaders()
+        base = nodes[import_plan.EXPORT_SHADER].inputs["Base Color"].links[0].from_node
+        self.assertEqual(base.name, import_plan.EXPORT_IMAGE)
+        self.assertEqual(base.image, self.plan.bii_plan.image)
+        self.assertEqual(nodes[import_plan.EXPORT_SHADER].inputs["Alpha"].default_value, 1.0)
+        self.assertEqual(nodes.active, tex)
 
 class SeveralPlansTest(PlanImportTest):
     """The sidebar with several plans selected edits all of them."""

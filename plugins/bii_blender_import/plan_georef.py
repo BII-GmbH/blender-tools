@@ -1041,12 +1041,26 @@ def _draw_several(layout, context, plans):
         mixed = import_plan.values_differ(plans, name)
         layout.prop(multi, name, text=text + (" (mixed)" if mixed else ""), **kwargs)
     layout.use_property_split = False
+    _draw_bake(layout, context, plans)
     row = layout.row(align=True)
     row.operator("bii_plan.auto_crop", icon='FULLSCREEN_EXIT')
     row.operator(import_plan.PlanCropResetOperator.bl_idname, icon='LOOP_BACK')
     wrapped_label(layout, context, "A change goes to all selected plans. To crop, "
                   "georeference or place a plan, select it alone", 'INFO')
     _draw_view_hints(layout, context)
+
+
+def _draw_bake(layout, context, plans):
+    """Bake for Export, with whether the export images are up to date."""
+    stale = [o for o in plans if not import_plan.export_baked(o)]
+    row = layout.row(align=True)
+    row.operator(import_plan.PlanBakeExportOperator.bl_idname, icon='RENDER_STILL')
+    if not stale:
+        row.label(text="Up to date", icon='CHECKMARK')
+    else:
+        row.label(text="Not baked" if len(plans) == 1 else f"{len(stale)} not baked", icon='ERROR')
+        wrapped_label(layout, context, "FBX export uses Opacity and Background only after "
+                      "Bake for Export", 'INFO')
 
 
 class VIEW3D_PT_bii_plan(bpy.types.Panel):
@@ -1090,6 +1104,7 @@ class VIEW3D_PT_bii_plan(bpy.types.Panel):
         layout.prop(pg, "background")
         layout.prop(pg, "full_sheet")
         layout.use_property_split = False
+        _draw_bake(layout, context, [obj])
         row = layout.row(align=True)
         op = row.operator(PlanPickOperator.bl_idname, text="Crop Rectangle", icon='SELECT_SET')
         op.mode = 'CROP'

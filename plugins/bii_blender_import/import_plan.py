@@ -337,6 +337,8 @@ class PlanSettings(bpy.types.PropertyGroup):
         "on tracing paper (white vanishes, colors tint what is below). 1: the plan as "
         "printed. Solid view shows the paper from 0.5 on")
     page: IntProperty(default=1, min=1, description="PDF page of the plan")
+    export_key: StringProperty(description="Image, Opacity and Background the export image was "
+                               "baked with (Bake for Export)")
     rotation: IntProperty(default=0, description="Clockwise turn (0, 90, 180, 270) applied to the "
                           "original file at import")
     full_png: StringProperty(
@@ -605,12 +607,12 @@ def plan_material(name, image):
     out.location = (250, 100)
     links.new(fade.outputs[0], out.inputs["Surface"])
     add_export_shader(mat)
-    nodes.active = tex  # the image Solid view shows with Color: Texture
     return mat
 
 
 EXPORT_SHADER = "Export Shader"
 EXPORT_OUTPUT = "Export Output"
+EXPORT_IMAGE = "Export Image"
 
 
 def add_export_shader(mat):
@@ -620,24 +622,34 @@ def add_export_shader(mat):
     Material Output; the plan's own shader (a tinted Transparent BSDF and an
     Emission) means nothing to it, so the texture got lost. The Principled
     BSDF goes to a second Material Output that is not the active one, so
-    Blender still draws and renders the plan's own shader. Opacity and
-    Background are not exported. Returns True if the shader was added.
+    Blender still draws and renders the plan's own shader. The export
+    shader has its own image node: the plan's image until Bake for Export
+    (bake_export) gives it an image with Opacity and Background baked in.
+    Returns True if something was added.
     """
     if mat is None or mat.node_tree is None:
         return False
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
-    if nodes.get(EXPORT_SHADER) is not None:
-        return False
-    tex = next((n for n in nodes if n.type == 'TEX_IMAGE'), None)
+    tex = next((n for n in nodes if n.type == 'TEX_IMAGE' and n.name != EXPORT_IMAGE), None)
     if tex is None:
         return False
+    bsdf = nodes.get(EXPORT_SHADER)
+    if bsdf is not None:
+        if nodes.get(EXPORT_IMAGE) is not None:
+            return False
+        # an older plan: its export shader took the plan's own image node
+        export_tex = _export_image_node(nodes, tex)
+        links.new(export_tex.outputs["Color"], bsdf.inputs["Base Color"])
+        nodes.active = tex
+        return True
     outputs = [n for n in nodes if n.type == 'OUTPUT_MATERIAL']
     active = next((n for n in outputs if n.is_active_output), outputs[0] if outputs else None)
     bsdf = nodes.new('ShaderNodeBsdfPrincipled')
     bsdf.name = bsdf.label = EXPORT_SHADER
     bsdf.location = (-200, -350)
     bsdf.inputs["Roughness"].default_value = 1.0
-    links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    export_tex = _export_image_node(nodes, tex)
+    links.new(export_tex.outputs["Color"], bsdf.inputs["Base Color"])
     out = nodes.new('ShaderNodeOutputMaterial')
     out.name = out.label = EXPORT_OUTPUT
     out.location = (250, -350)
@@ -645,16 +657,187 @@ def add_export_shader(mat):
     out.is_active_output = False
     if active is not None:
         active.is_active_output = True
+    nodes.active = tex  # the image Solid view shows with Color: Texture
     return True
+
+
+def _export_image_node(nodes, tex):
+    node = nodes.new('ShaderNodeTexImage')
+    node.name = node.label = EXPORT_IMAGE
+    node.image = tex.image
+    node.extension = 'CLIP'
+    node.location = (-450, -350)
+    return node
+
+
+def export_key(pg):
+    """What a baked export image depends on: the plan's image and its Opacity
+    and Background."""
+    if pg.image is None:
+        return ""
+    return f"{pg.image.name}|{pg.image.size[0]}x{pg.image.size[1]}|{pg.opacity:.3f}|{pg.background:.3f}"
+
+
+def export_baked(obj):
+    """True if the plan's export image is baked with its current settings."""
+    pg = obj.bii_plan
+    node = pg.material.node_tree.nodes.get(EXPORT_IMAGE) if pg.material else None
+    return bool(pg.export_key) and pg.export_key == export_key(pg) and node is not None \
+        and node.image is not None and node.image != pg.image
+
+
+def bake_pixels(rgb, opacity, background):
+    """RGBA (or LA) uint8 pixels of a plan as Blender draws it, for export.
+
+    rgb: uint8 array (h, w, 3) or (h, w) of the plan on its white paper.
+    The shader multiplies the scene with the plan (Background 0) or covers
+    it (Background 1). A multiply with color c is the same as laying the
+    color (c - m) / (1 - m) over the scene with alpha 1 - m, m the darkest
+    channel of c: black stays black and opaque, white vanishes, colors keep
+    their hue. Background b mixes that with the opaque plan:
+    alpha = 1 - (1 - b) m, color = (c - (1 - b) m) / alpha. Opacity scales
+    the alpha. Done in row blocks to keep the memory low.
+
+    Fully transparent pixels (the paper at Background 0) have no color of
+    their own. Programs filter the texture, which mixes a line's pixels with
+    their neighbors: a white neighbor would give the lines a light outline.
+    So they take the color of the lines next to them (pad_transparent).
+    """
+    import numpy as np
+    gray = rgb.ndim == 2
+    h = rgb.shape[0]
+    out = np.empty(rgb.shape[:2] + ((2,) if gray else (4,)), dtype=np.uint8)
+    rows = max(1, 4_000_000 // max(1, rgb.shape[1]))
+    for y in range(0, h, rows):
+        c = rgb[y:y + rows].astype(np.float32) / 255.0
+        m = c if gray else c.min(axis=2)
+        t = (1.0 - background) * m
+        alpha = 1.0 - t
+        safe = np.maximum(alpha, 1e-6)
+        color = (c - t) / safe if gray else (c - t[..., None]) / safe[..., None]
+        color = np.where((alpha > 1e-6) if gray else (alpha > 1e-6)[..., None], color, 0.0)
+        out[y:y + rows, ..., :-1] = np.clip(color * 255.0 + 0.5, 0, 255).astype(np.uint8).reshape(
+            out[y:y + rows, ..., :-1].shape)
+        out[y:y + rows, ..., -1] = np.clip(alpha * opacity * 255.0 + 0.5, 0, 255).astype(np.uint8)
+    pad_transparent(out)
+    return out
+
+
+PAD_PIXELS = 4
+
+
+def pad_transparent(out, passes=PAD_PIXELS):
+    """Give the fully transparent pixels of RGBA/LA uint8 pixels (in place)
+    the mean color of their neighbors that have one, growing passes pixels
+    out from the lines; black beyond. Texture filtering then mixes a line
+    only with its own color, not with the paper's."""
+    import numpy as np
+    empty = out[..., -1] == 0
+    if not empty.any():
+        return
+    h, w = empty.shape
+    color = out[..., :-1]
+    color[empty] = 0
+    have = ~empty
+    for _ in range(passes):
+        acc = np.zeros(color.shape, dtype=np.uint16)
+        n = np.zeros((h, w), dtype=np.uint8)
+        for dst, src in (((slice(1, None), slice(None)), (slice(None, -1), slice(None))),
+                         ((slice(None, -1), slice(None)), (slice(1, None), slice(None))),
+                         ((slice(None), slice(1, None)), (slice(None), slice(None, -1))),
+                         ((slice(None), slice(None, -1)), (slice(None), slice(1, None)))):
+            ok = have[src]
+            acc[dst] += color[src] * ok[..., None]
+            n[dst] += ok
+        new = ~have & (n > 0)
+        if not new.any():
+            break
+        color[new] = (acc[new] + n[new][:, None] // 2) // n[new][:, None]
+        have |= new
+
+
+def bake_export(obj):
+    """Bake the plan's Opacity and Background into its export image: a PNG
+    "<material>_export.png" next to the plan's image (packed, like the plan's
+    image, if that is packed), used only by the export shader. Blender keeps
+    drawing the plan's own image and shader. Raises OSError if the plan's
+    image cannot be read."""
+    import io
+    import numpy as np
+    from PIL import Image
+    from . import plan_raster
+    pg = obj.bii_plan
+    mat = own_material(obj)
+    image = pg.image
+    if mat is None or image is None:
+        raise OSError(f"{obj.name} has no plan image")
+    add_export_shader(mat)
+    node = mat.node_tree.nodes[EXPORT_IMAGE]
+    path = _image_file(image)
+    if path is None and image.packed_file is None:
+        raise OSError(f"the image of {obj.name} is missing: Relink it first")
+    with plan_raster._large_images():
+        source = Image.open(path if path else io.BytesIO(bytes(image.packed_file.data)))
+        source.load()
+    gray = source.mode in ("1", "L", "LA", "P")
+    if source.mode == "P":
+        source = source.convert("RGBA")  # the paper's transparent palette entry is white
+    rgb = np.asarray(source.convert("L" if gray else "RGB"))
+    del source
+    pixels = bake_pixels(rgb, pg.opacity, pg.background)
+    del rgb
+    name = mat.name[:50] + " export"
+    stem = bpy.path.clean_name(mat.name) + "_export.png"
+    if path:
+        out = os.path.join(os.path.dirname(path), stem)
+    else:
+        folder = os.path.join(tempfile.gettempdir(), "bii_plans")
+        os.makedirs(folder, exist_ok=True)
+        out = os.path.join(folder, stem)
+    Image.fromarray(pixels, "LA" if gray else "RGBA").save(out)
+    del pixels
+    baked = node.image if node.image is not None and node.image != image else bpy.data.images.get(name)
+    if baked is None or baked == image:
+        baked = bpy.data.images.load(out)
+        baked.name = name
+    else:
+        if baked.packed_file is not None:
+            baked.unpack(method='REMOVE')
+        baked.filepath = out
+        baked.reload()
+    if path and bpy.data.filepath:
+        try:
+            baked.filepath = bpy.path.relpath(out)
+        except ValueError:  # another drive than the .blend file
+            pass
+    elif not path:
+        baked.pack()
+    baked.alpha_mode = 'STRAIGHT'
+    node.image = baked
+    pg.export_key = export_key(pg)
+    return baked
+
+
+def _undo_auto_export(pg):
+    """A build before Bake for Export set the export shader's Alpha to the
+    Opacity and could put an "opaque" copy into it: the bake has both now."""
+    nodes = pg.material.node_tree.nodes
+    bsdf, node = nodes.get(EXPORT_SHADER), nodes.get(EXPORT_IMAGE)
+    if bsdf is not None and bsdf.inputs["Alpha"].default_value != 1.0:
+        bsdf.inputs["Alpha"].default_value = 1.0
+    if node is not None and node.image is not None and node.image.name.endswith(" opaque"):
+        node.image = pg.image
 
 
 @bpy.app.handlers.persistent
 def _add_export_shaders(*_args):
-    """Give plans imported with an older version the shader for FBX export."""
+    """Give plans imported with an older version the shader for FBX export,
+    with the plan's Opacity as its Alpha."""
     for obj in bpy.data.objects:
         pg = getattr(obj, "bii_plan", None)
-        if pg is not None and pg.is_plan and pg.material is not None:
+        if pg is not None and pg.is_plan and pg.material is not None and obj.library is None:
             add_export_shader(pg.material)
+            _undo_auto_export(pg)
 
 
 _PATH_PROPS = ("source", "full_png")
@@ -1189,6 +1372,32 @@ class PlanResolutionOperator(bpy.types.Operator):
         return {'FINISHED'} if len(problems) < len(plans) else {'CANCELLED'}
 
 
+class PlanBakeExportOperator(bpy.types.Operator):
+    """Bake Opacity and Background of the selected plans into the images that FBX export
+uses. Needed again after changing them. Blender keeps drawing the plans as before"""
+    bl_idname = "bii_plan.bake_export"
+    bl_label = "Bake for Export"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(selected_plans(context))
+
+    def execute(self, context):
+        done, failed = 0, []
+        for obj in selected_plans(context):
+            try:
+                bake_export(obj)
+                done += 1
+            except (OSError, ValueError) as e:
+                failed.append(f"{obj.name}: {e}")
+        if failed:
+            self.report({'WARNING'}, f"Baked {done}; " + "; ".join(failed))
+        else:
+            self.report({'INFO'}, f"Baked {done} plan(s) for export")
+        return {'FINISHED'} if done else {'CANCELLED'}
+
+
 class PlanRelinkOperator(bpy.types.Operator):
     """Look for the selected plans' original files in a folder and its subfolders, by
     file name, and link the plans to them. Missing plan images are written again
@@ -1283,7 +1492,7 @@ def menu_func_import(self, context):
 
 
 classes = (PlanPoint, AlignPair, PlanSettings, PlanMultiSettings, ImportPlanOperator,
-           PlanCropResetOperator, PlanResolutionOperator, PlanRelinkOperator,
+           PlanCropResetOperator, PlanResolutionOperator, PlanBakeExportOperator, PlanRelinkOperator,
            BIIImportPreferences, IO_FH_bii_plan)
 
 
