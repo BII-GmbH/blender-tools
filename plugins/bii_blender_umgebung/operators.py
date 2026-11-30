@@ -679,9 +679,10 @@ def _terrain_objects(context):
             if o.type == 'MESH' and o.get("corridor_radius_m")]
 
 
-def _plan_samples(context, projection, zone):
+def _plan_samples(context, projection, zone, spacing=50.0):
     """Punkte (UTM) auf jedem flachen Lageplan der Szene (BII Import), einer Liste je Plan:
-    Ecken und ein Raster über die sichtbare Fläche."""
+    Ecken und ein Raster über die sichtbare Fläche, höchstens spacing Meter auseinander,
+    damit kein Korridor zwischen den Punkten hindurch läuft."""
     from mathutils import Vector
     out = []
     for obj in context.scene.objects:
@@ -694,10 +695,13 @@ def _plan_samples(context, projection, zone):
         ys = [v.co.y for v in obj.data.vertices]
         x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
         m = obj.matrix_world
+        scale = max(m.to_scale()[:2])
+        ni = min(200, max(2, math.ceil((x1 - x0) * scale / spacing)))
+        nj = min(200, max(2, math.ceil((y1 - y0) * scale / spacing)))
         pts = []
-        for i in range(11):
-            for j in range(11):
-                w = m @ Vector((x0 + (x1 - x0) * i / 10, y0 + (y1 - y0) * j / 10, 0.0))
+        for i in range(ni + 1):
+            for j in range(nj + 1):
+                w = m @ Vector((x0 + (x1 - x0) * i / ni, y0 + (y1 - y0) * j / nj, 0.0))
                 lat, lon = projection.to_geographic(w.x, w.y)
                 pts.append(dgm.wgs84_to_utm(lat, lon, zone))
         out.append(pts)
@@ -976,7 +980,8 @@ class RC_OT_import_terrain(_Stueckweise, Operator):
         model, zone, spacing, label = gewaehlt
 
         jobs, punkte = [], 0.0
-        plaene = _plan_samples(context, projection, zone) if props.terrain_under_plans else []
+        plaene = (_plan_samples(context, projection, zone, max(5.0, props.corridor_radius))
+                  if props.terrain_under_plans else [])
         fertig = []
         for line in _chainage_lines(context):
             matrix = line.matrix_world

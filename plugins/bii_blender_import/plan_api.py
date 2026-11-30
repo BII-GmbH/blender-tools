@@ -591,8 +591,8 @@ def _full_gray(obj):
         gray = np.asarray(sheet.image.convert("L"))
     else:
         gray = plan_raster.gray_pixels(path)
-        if pg.rotation % 360:
-            gray = np.ascontiguousarray(np.rot90(gray, k=-(pg.rotation // 90)))
+    if pg.rotation % 360:  # the sheet is turned at import, PDF and raster alike
+        gray = np.ascontiguousarray(np.rot90(gray, k=-(pg.rotation // 90)))
     dpi = gray.shape[1] / (pg.width / INCH)
     return gray, dpi
 
@@ -745,8 +745,9 @@ def place_from_grid(obj, readings, crs=None):
     scale, rms, worst, warnings = georeference(obj, sol["crosses"], unit='SHEET')
     _record(obj, "grid", crosses=len(sol["crosses"]), scale=round(scale, 2), rms=round(rms, 3),
             numbers=[list(r) for r in sol["used"]], misread=[list(r) for r in sol["outliers"]])
-    for p, c in zip(obj.bii_plan.points, stored["crosses"]):
-        p.name = f"G {c['i']},{c['j']}"
+    if len(obj.bii_plan.points) == len(stored["crosses"]):  # not after points were removed
+        for p, c in zip(obj.bii_plan.points, stored["crosses"]):
+            p.name = f"G {c['i']},{c['j']}"
     warnings = list(warnings)
     if sol["outliers"]:
         warnings.append(f"Left out as misread: {sol['outliers']}")

@@ -425,14 +425,13 @@ def drop_covered(area, ranges, others, share=0.6, step=10.0):
     Achsen in ``others`` (Corridor-Objekte) liegt: dort gibt es schon Gelände."""
     if not others:
         return ranges
-    from .railgeom import slice_by_stations
+    from .railgeom import point_at
     out = []
     for s0, s1 in ranges:
         start = None
         s = s0
         while s <= s1:
-            p = slice_by_stations(area.points, area.stations, s, s + 1e-3)
-            x, y = p[0] if p else area.points[0]
+            (x, y), _tangent = point_at(area.points, area.stations, s)
             covered = any(o.index.nearest(x, y, share * o.radius) is not None for o in others)
             if not covered and start is None:
                 start = s

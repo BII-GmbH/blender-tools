@@ -216,6 +216,29 @@ class FbxExportTest(unittest.TestCase):
         pg.opacity = 0.7
         self.assertFalse(import_plan.export_baked(self.plan))           # out of date again
 
+    def test_copy_bakes_its_own_export_image(self):
+        bpy.ops.bii_plan.bake_export()
+        a_image = self.plan.bii_plan.material.node_tree.nodes[import_plan.EXPORT_IMAGE].image
+        bpy.ops.object.duplicate()
+        copy = bpy.context.view_layer.objects.active
+        copy.bii_plan.background = 1.0                                   # gets its own material
+        self.assertFalse(import_plan.export_baked(copy))
+        self.assertEqual(bpy.ops.bii_plan.bake_export(), {'FINISHED'})   # only the copy is selected
+        b_image = copy.bii_plan.material.node_tree.nodes[import_plan.EXPORT_IMAGE].image
+        self.assertNotEqual(b_image, a_image)
+        self.assertNotEqual(bpy.path.abspath(b_image.filepath), bpy.path.abspath(a_image.filepath))
+        self.assertTrue(import_plan.export_baked(self.plan))             # the original's bake is untouched
+        self.assertTrue(import_plan.export_baked(copy))
+
+    def test_padding_in_blocks_matches_whole_image(self):
+        rng = np.random.default_rng(1)
+        px = np.zeros((700, 6000, 4), dtype=np.uint8)                   # several row blocks
+        px[rng.integers(0, 700, 300), rng.integers(0, 6000, 300)] = (200, 30, 10, 255)
+        whole = px.copy()
+        import_plan._pad_block(whole, import_plan.PAD_PIXELS)
+        import_plan.pad_transparent(px)
+        self.assertTrue((px == whole).all())
+
     def test_fbx_has_partial_opacity_and_background(self):
         pg = self.plan.bii_plan
         pg.opacity = 0.6

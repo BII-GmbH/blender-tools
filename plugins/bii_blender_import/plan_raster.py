@@ -322,14 +322,15 @@ def write_png(sheet, path):
 def gray_pixels(data_or_path):
     """Grayscale pixels (numpy uint8, row 0 at the top) of a PNG file or bytes.
 
-    The alpha is ignored: it only marks pixels as light as paper, whose
-    colors stay in the PNG, and snapping looks for dark pixels.
+    Transparent parts are laid on white paper first: a plan's PNG marks
+    its paper with alpha, and CAD exports often have a transparent
+    background whose color is black.
     """
     import numpy as np
     from PIL import Image
     source = io.BytesIO(data_or_path) if isinstance(data_or_path, (bytes, bytearray)) else data_or_path
     with _large_images(), Image.open(source) as image:
-        return np.asarray(image.convert("L"))
+        return np.asarray(_on_white(image).convert("L"))
 
 
 def find_mark_center(gray, px, py, radius):

@@ -678,12 +678,27 @@ def export_key(pg):
     return f"{pg.image.name}|{pg.image.size[0]}x{pg.image.size[1]}|{pg.opacity:.3f}|{pg.background:.3f}"
 
 
+def _own_bake(mat, image):
+    """True if image is a bake that only mat's export image node uses. A copy
+    of a plan (Shift+D, then its own material) starts with the bake of the
+    plan it was copied from: that one is not its own."""
+    if image is None:
+        return False
+    for other in bpy.data.materials:
+        if other is mat or other.node_tree is None:
+            continue
+        node = other.node_tree.nodes.get(EXPORT_IMAGE)
+        if node is not None and node.image == image:
+            return False
+    return True
+
+
 def export_baked(obj):
     """True if the plan's export image is baked with its current settings."""
     pg = obj.bii_plan
     node = pg.material.node_tree.nodes.get(EXPORT_IMAGE) if pg.material else None
     return bool(pg.export_key) and pg.export_key == export_key(pg) and node is not None \
-        and node.image is not None and node.image != pg.image
+        and node.image is not None and node.image != pg.image and _own_bake(pg.material, node.image)
 
 
 def bake_pixels(rgb, opacity, background):
@@ -691,10 +706,12 @@ def bake_pixels(rgb, opacity, background):
 
     rgb: uint8 array (h, w, 3) or (h, w) of the plan on its white paper.
     The shader multiplies the scene with the plan (Background 0) or covers
-    it (Background 1). A multiply with color c is the same as laying the
-    color (c - m) / (1 - m) over the scene with alpha 1 - m, m the darkest
-    channel of c: black stays black and opaque, white vanishes, colors keep
-    their hue. Background b mixes that with the opaque plan:
+    it (Background 1). An image can only be laid over the scene, so the
+    multiply becomes the color (c - m) / (1 - m) with alpha 1 - m, m the
+    darkest channel of c. For black, white and grays that is the multiply
+    exactly: black stays black and opaque, white vanishes. Colored lines
+    keep their hue but cover the scene instead of tinting it. Background b
+    mixes that with the opaque plan:
     alpha = 1 - (1 - b) m, color = (c - (1 - b) m) / alpha. Opacity scales
     the alpha. Done in row blocks to keep the memory low.
 
@@ -730,7 +747,18 @@ def pad_transparent(out, passes=PAD_PIXELS):
     """Give the fully transparent pixels of RGBA/LA uint8 pixels (in place)
     the mean color of their neighbors that have one, growing passes pixels
     out from the lines; black beyond. Texture filtering then mixes a line
-    only with its own color, not with the paper's."""
+    only with its own color, not with the paper's. In row blocks with a
+    margin of passes rows, to keep the memory low on large plans."""
+    h = out.shape[0]
+    rows = max(1, 2_000_000 // max(1, out.shape[1]))
+    for y in range(0, h, rows):
+        y0, y1 = max(0, y - passes), min(h, y + rows + passes)
+        block = out[y0:y1].copy()
+        _pad_block(block, passes)
+        out[y:y + rows] = block[y - y0:y - y0 + min(rows, h - y)]
+
+
+def _pad_block(out, passes):
     import numpy as np
     empty = out[..., -1] == 0
     if not empty.any():
@@ -772,7 +800,9 @@ def bake_export(obj):
     if mat is None or image is None:
         raise OSError(f"{obj.name} has no plan image")
     add_export_shader(mat)
-    node = mat.node_tree.nodes[EXPORT_IMAGE]
+    node = mat.node_tree.nodes.get(EXPORT_IMAGE)
+    if node is None:
+        raise OSError(f"the material of {obj.name} has no plan image node")
     path = _image_file(image)
     if path is None and image.packed_file is None:
         raise OSError(f"the image of {obj.name} is missing: Relink it first")
@@ -787,7 +817,7 @@ def bake_export(obj):
     pixels = bake_pixels(rgb, pg.opacity, pg.background)
     del rgb
     name = mat.name[:50] + " export"
-    stem = bpy.path.clean_name(mat.name) + "_export.png"
+    stem = bpy.path.clean_name(mat.name) + "_export.png"  # material names are unique
     if path:
         out = os.path.join(os.path.dirname(path), stem)
     else:
@@ -796,10 +826,11 @@ def bake_export(obj):
         out = os.path.join(folder, stem)
     Image.fromarray(pixels, "LA" if gray else "RGBA").save(out)
     del pixels
-    baked = node.image if node.image is not None and node.image != image else bpy.data.images.get(name)
-    if baked is None or baked == image:
-        baked = bpy.data.images.load(out)
-        baked.name = name
+    old = node.image
+    baked = old if old is not None and old != image and _own_bake(mat, old) else None
+    if baked is None:
+        baked = bpy.data.images.load(out, check_existing=False)
+        baked.name = name  # Blender adds .001 if the name is taken
     else:
         if baked.packed_file is not None:
             baked.unpack(method='REMOVE')
@@ -814,6 +845,8 @@ def bake_export(obj):
         baked.pack()
     baked.alpha_mode = 'STRAIGHT'
     node.image = baked
+    if old is not None and old not in (baked, image) and old.users == 0:
+        bpy.data.images.remove(old)
     pg.export_key = export_key(pg)
     return baked
 
@@ -1025,7 +1058,9 @@ def change_resolution(obj, long_side):
         raise OSError("neither the original file nor the plan's image can be read")
     label, path, is_source = candidates[0]
     if is_source:
-        sheet = plan_raster.rotate(plan_raster.load(path, pg.page - 1), pg.rotation)
+        is_pdf = os.path.splitext(path)[1].lower() in plan_raster.PDF_EXTENSIONS
+        dpi = long_side / (max(pg.width, pg.height) / 0.0254) if is_pdf else 0.0
+        sheet = plan_raster.rotate(plan_raster.load(path, pg.page - 1, dpi), pg.rotation)
     else:
         import io
         from PIL import Image
@@ -1381,15 +1416,18 @@ uses. Needed again after changing them. Blender keeps drawing the plans as befor
 
     @classmethod
     def poll(cls, context):
-        return bool(selected_plans(context))
+        return any(o.library is None for o in selected_plans(context))
 
     def execute(self, context):
         done, failed = 0, []
         for obj in selected_plans(context):
+            if obj.library is not None:
+                failed.append(f"{obj.name}: linked from another file")
+                continue
             try:
                 bake_export(obj)
                 done += 1
-            except (OSError, ValueError) as e:
+            except Exception as e:  # report per plan, bake the others
                 failed.append(f"{obj.name}: {e}")
         if failed:
             self.report({'WARNING'}, f"Baked {done}; " + "; ".join(failed))
