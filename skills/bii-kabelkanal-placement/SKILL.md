@@ -18,9 +18,11 @@ right as the sheets under them: place and check the sheets first.
   `bii-plan-placement`.
 - The Kabelkanäle modifier comes from `Kabelkanäle.blend` in the BII asset library (Preferences >
   File Paths > Asset Libraries). Without it the mesh is built without the modifier; tell the user.
-- What is built: the new troughs, drawn in **red** (Neubau). Troughs in **black** (Mitnutzung,
-  existing troughs that are used) and **orange** (Rückbau, removed) are **not** built unless the user
-  asks for them.
+- What is built: the new troughs, usually drawn in **red** (Neubau), and old troughs, usually drawn
+  in **orange** (Rückbau). Troughs in **black** (Mitnutzung, existing troughs that are used) are **not** built
+  unless the user asks for them. Consult the sheet's key to validate those color codes. The rest of
+  this document talks about "red" lines and other markings; look for another color for Rückbau, or if
+  the key differs.
 
 ## 1. Import the KTB sheets
 
@@ -30,8 +32,7 @@ with Maßstab 1:1000 (read it from the title block). Name them so they can be to
 
 ## 2. Place each sheet
 
-KTB sheets have no coordinate grid. Place them by their hectometer marks, then onto the plans placed
-by grid:
+KTB sheets may have no coordinate grid. If that is the case, place them by their hectometer marks. If you already have other plans in the project (preferably placed via grid), place the KTB sheets to align with those.
 
 ```python
 plan = bpy.data.objects["KTB_05"]
