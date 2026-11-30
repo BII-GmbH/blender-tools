@@ -248,6 +248,18 @@ class PlaceTest(unittest.TestCase):
         signal_panel.write_modifier(mod, {"Kennziffer": 0})
         self.assertLess(faces(), with_number)  # the digits are gone
 
+        def top():
+            bpy.context.view_layer.update()
+            return max(v.co.z for v in obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data.vertices)
+
+        signal_panel.write_modifier(mod, {"Kennziffer": 6})  # back in step with the name
+        alone = top()
+        scene.bii_signal.picks.pick_lf6 = "unten"  # an Lf 6 on the same mast, below the Lf 7
+        scene.bii_signal.picks.pick_kennziffer_lf6 = 9
+        self.assertEqual(signal_panel.object_state(mod)[1]["lf6"], "unten")
+        self.assertGreater(top(), alone + 0.5)  # the Lf 7 moved up above it
+        self.assertEqual(obj.name, "Geschwindigkeitssignal 60 km/h mit Lf6 90 km/h darunter Lf7/Lf6")
+
 
     def test_scripting_api(self):
         bpy.context.scene.bii_signal.library = "test signals"

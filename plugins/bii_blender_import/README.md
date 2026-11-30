@@ -251,6 +251,7 @@ A signal symbol in the Lageplan is a head (Bauform) with marks around it. At the
 | Mast | Without mast for a Signalbrücke or Ausleger, or to put a Zusatzsignal on another signal's mast |
 | Art, Ausführung | Zs2 or Zs2v; Zs3/Zs3v as light indicator or sign |
 | Kennziffer (number field) | The number of Lf 6, Lf 7 and the Zs3/Zs3v signs (speed = number x 10 km/h; 0 leaves the sign empty) |
+| Lf6 | Lf 7 only: an Lf 6 on the same mast, below (darunter) or above (darüber) the Lf 7, with its own number (Kennziffer Lf6) |
 | Streifen | Ne 3 Vorsignalbake with 1 to 5 stripes |
 | Bauart | Lichtsperrsignal high on a mast, low, or low with Rangierkennlicht |
 

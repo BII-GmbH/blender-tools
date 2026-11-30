@@ -473,8 +473,9 @@ def _number(texts, s0, s1, t_max):
 def classify(path, foot, axis, color="red", page_index=0, base=None):
     """([(bauform, config)], reason): the signals a mast symbol shows (foot, axis and base as from
     symbols()), read from the vector drawing; Bauformen and elements as in signal_spec. Usually one
-    signal; a mast with several signs (Lf 6 and Lf 7) gives several. An empty list: no signal (e.g. a
-    dimension line, or the foot found at the head end of a symbol), the reason says why. base: where the
+    signal; a mast with several signs gives several, except Lf 6 and Lf 7 together: one Lf 7 with its
+    Lf 6 below or above it. An empty list: no signal (e.g. a dimension line, or the foot found at the
+    head end of a symbol), the reason says why. base: where the
     straight mast starts when it is not at the foot (bent masts, heads without a foot bar); the foot bar
     is not checked then."""
     shapes, bar, beside, texts = mast_shapes(path, base or foot, axis, color, page_index)
@@ -524,9 +525,14 @@ def classify(path, foot, axis, color="red", page_index=0, base=None):
     # signs: Lf 6 (open triangle towards the foot, number beside), Lf 7 (upright plate, number inside),
     # Zs 3 / Zs 3v alone, Zs 6 (square with a diagonal), Ne 4 (checkerboard), Ls (square with a band)
     out = []
+    at = []  # position along the mast of each sign in out
+    # the number beside an Lf 6 is not one written inside a plate next to it (an Lf 7 on the same mast)
+    plates = [s for s in kinds["rect"] if s["inner"] == "empty"]
+    outside = [(x, st, t) for x, st, t in texts
+               if not any(p["s0"] <= st <= p["s1"] and p["t0"] <= t <= p["t1"] for p in plates)]
     for s in shapes:
         if s["kind"] == "triangle" and s["dir"] == "toward" and not s["filled"]:
-            out.append(("lf6", {"kennziffer": _number(texts, s["s0"] - 1.5, s["s1"] + 1.5, 4.5)}))
+            out.append(("lf6", {"kennziffer": _number(outside, s["s0"] - 1.5, s["s1"] + 1.5, 4.5)}))
         elif s["kind"] == "triangle":
             out.append(("zs3" if s["dir"] == "away" else "zs3v", {"ausfuehrung": "licht" if s["filled"] else "tafel"}))
         elif s["kind"] == "rect" and s["inner"] == "empty" and s["s1"] - s["s0"] > 1.15 * (s["t1"] - s["t0"]):
@@ -534,6 +540,13 @@ def classify(path, foot, axis, color="red", page_index=0, base=None):
         elif s["kind"] == "rect" and s["inner"] in ("diagonal", "checker", "band"):
             out.append(({"diagonal": "zs6", "checker": "ne4", "band": "ls"}[s["inner"]],
                         {"bauart": "hoch"} if s["inner"] == "band" else {}))
+        at += [s["s0"]] * (len(out) - len(at))
+    lf6 = [i for i, (b, _) in enumerate(out) if b == "lf6"]
+    lf7 = [i for i, (b, _) in enumerate(out) if b == "lf7"]
+    if len(lf6) == 1 and len(lf7) == 1:
+        i6, i7 = lf6[0], lf7[0]
+        out[i7][1].update(lf6="unten" if at[i6] < at[i7] else "oben", kennziffer_lf6=out[i6][1]["kennziffer"])
+        del out[i6]
     if out:
         return out, "signs"
     return [], "no known shape: " + ", ".join(s["kind"] for s in shapes)

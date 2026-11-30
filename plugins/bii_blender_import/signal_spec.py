@@ -4,7 +4,8 @@ A railway signal in the Lageplan is a head shape (Bauform) plus extras: Zs 1 or
 Zs 7 on top, Zs 3 above and Zs 3v below the head, Zs 6, an additional light,
 Sh 1, the kind of operation (Bedienung) and the mast. The other signals (Zs
 indicators and signs, Lf 6/Lf 7, Ne 2/3/4, Lichtsperrsignale) are Bauformen too,
-with their own elements, e.g. the Kennziffer of a speed sign. The DB_Signale
+with their own elements, e.g. the Kennziffer of a speed sign; an Lf 7 can carry an
+Lf 6 below or above it on the same mast. The DB_Signale
 asset library has one composite asset per Bauform; its Geometry Nodes modifier
 "Signal" has one input per element below, and the menu "Signalbild" lights the
 lamps of an aspect.
@@ -135,6 +136,12 @@ ELEMENTS = [
             ("ls",), "hoch", "Hohes Ls am Mast oder niedriges Ls (langer oder kurzer Stiel im Symbol)"),
     Element("kennziffer", "Kennziffer", (), ("zs3", "zs3v", "lf6", "lf7"), 0,
             "Zahl aus dem Plan: Geschwindigkeit = Kennziffer x 10 km/h; 0 = leere Tafel", number=(0, 16)),
+    Element("lf6", "Lf6",
+            (("ohne", "ohne"), ("unten", "darunter"), ("oben", "darüber")),
+            ("lf7",), "ohne", "Geschwindigkeits-Ankündesignal Lf6 am selben Mast, unter oder über dem Lf7"),
+    Element("kennziffer_lf6", "Kennziffer Lf6", (), ("lf7",), 0,
+            "Zahl am Lf6: angekündigte Geschwindigkeit = Kennziffer x 10 km/h; 0 = leere Tafel",
+            number=(0, 16)),
     Element("mast", "Mast",
             ((True, "Mast"), (False, "ohne Mast")),
             _ALL, True, "Mast oder Pfosten, Fußplatte und Mastschilder; ohne z. B. auf einer Signalbrücke "
@@ -163,6 +170,8 @@ def config(bauform, **values):
 def shown(bauform, key, cfg):
     """Whether the panel shows element key (the Kennziffer only on signs)."""
     if key == "kennziffer" and cfg.get("ausfuehrung", "tafel") != "tafel":
+        return False
+    if key == "kennziffer_lf6" and cfg.get("lf6", "ohne") == "ohne":
         return False
     return True
 
@@ -303,7 +312,8 @@ def _single_symbol(bauform, cfg):
     if bauform == "lf6":
         return [F, S(14), ("lf6",)]
     if bauform == "lf7":
-        return [F, S(14), ("lf7",)]
+        return [F, S(14), *{"ohne": [("lf7",)], "unten": [("lf6",), ("lf7",)],
+                            "oben": [("lf7",), ("lf6",)]}[cfg.get("lf6", "ohne")]]
     if bauform == "ne2":
         return [F, S(14), ("ne2",)]
     if bauform == "ne3":
@@ -387,7 +397,9 @@ def option_symbol(bauform, key, value, cfg):
         return symbol_elements(bauform, dict(cfg, **{key: value}))
     if key == "mast":
         return [("foot",), ("stem", 14), ("lf7",)] if value else [("lf7",)]
-    if key == "kennziffer":
+    if key == "lf6":
+        return {"ohne": [], "unten": [("lf6",), ("lf7",)], "oben": [("lf7",), ("lf6",)]}[value]
+    if key in ("kennziffer", "kennziffer_lf6"):
         return []
     raise KeyError(key)
 
@@ -445,6 +457,10 @@ def _single_object_name(bauform, cfg):
         tag += "-Tafel"
     if cfg.get("kennziffer") and shown(bauform, "kennziffer", cfg):
         words.append(f"{cfg['kennziffer'] * 10} km/h")
+    if cfg.get("lf6", "ohne") != "ohne":
+        words.append("mit Lf6" + (f" {cfg['kennziffer_lf6'] * 10} km/h" if cfg.get("kennziffer_lf6") else "")
+                     + " " + ELEMENT["lf6"].option_label(cfg["lf6"]))
+        tag += "/Lf6"
     if bauform == "ne3":
         words.append(f"{cfg['streifen']} Streifen")
     if bauform == "ls":

@@ -168,6 +168,9 @@ sig["plan_label"] = "06N601"
 - Keep the name `place_signal` gives ("<Name> <Tag>", e.g. "Vorsignal Ks1/Ks2/Zs3v"); put the plan
   label into the custom property `plan_label`.
 - `kennziffer` exists only on the Bauformen `zs3`, `zs3v`, `lf6` and `lf7` (standalone plates).
+- An Lf 6 and an Lf 7 on one mast are one signal: `lf7` with `lf6="unten"` (the Lf 6 is nearer
+  the foot) or `"oben"`, and the Lf 6 number in `kennziffer_lf6`, e.g.
+  `{"kennziffer": 16, "lf6": "unten", "kennziffer_lf6": 9}`. `vector_symbols` already returns it so.
   For the Zs3/Zs3v of a Ks or H/V signal, put the number into the custom property
   `sig["kennziffer"]` and into the report.
 - A `ValueError` lists the allowed values: fix the configuration, do not work around it.

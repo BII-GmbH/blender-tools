@@ -126,7 +126,7 @@ class PlanVectorTest(unittest.TestCase):
             self.assertEqual(found[ks], ("mast", [("ks_haupt", {"bedienung": "stellwerk_zug", "kopf": "zs1",
                                                                 "zs3": "ohne", "zs6": False, "sh1": False,
                                                                 "licht": "oben"})]))
-            self.assertEqual(found[lf], ("mast", [("lf6", {"kennziffer": 9}), ("lf7", {"kennziffer": 16})]))
+            self.assertEqual(found[lf], ("mast", [("lf7", {"kennziffer": 16, "lf6": "unten", "kennziffer_lf6": 9})]))
             self.assertEqual(found[bent], ("mast", [("ks_vor", {"bedienung": "stellwerk_zug", "zs3v": "ohne",
                                                                 "licht": "ohne"})]))
             self.assertEqual(found[free], ("free", [("ks_mehr", {"bedienung": "stellwerk_zug", "kopf": "ohne",
