@@ -527,6 +527,8 @@ class BiiRigSettings(bpy.types.PropertyGroup):
         name="Forward", items=FORWARD_ITEMS, default="POS_Y",
         description="Where the model's front points in Blender. The export turns the equipment so "
                     "its front is dProB's forward (+Z) and Blender's +Z is dProB's up (+Y)")
+    simbox_id: bpy.props.StringProperty(
+        name="Simbox ID", description="Id of the Simbox bundle, lowercase dotted (default: bii.<root name>)")
     crane_hook: bpy.props.PointerProperty(
         name="Crane Hook", type=bpy.types.Object, poll=_hook_poll,
         description="Attachment point with an IK capability that is the crane's hook. The export "
@@ -540,6 +542,22 @@ class BiiRigSettings(bpy.types.PropertyGroup):
         name="Visible", default=True, description="Show this part's geometry in dProB")
     attachment_point: bpy.props.BoolProperty(
         name="Attachment Point", description="Other objects can be attached here in dProB")
+    max_speed: bpy.props.FloatProperty(
+        name="Max Speed", min=0.0, description="Rated speed for Simbox, degrees or meters per second "
+                                                "(0: not paced)")
+    outrigger: bpy.props.BoolProperty(
+        name="Outrigger", description="Simbox moves this joint only with Toggle Outriggers, never in a lift "
+                                      "(prismatic joints only)")
+    generator: bpy.props.PointerProperty(
+        name="Generator", type=bpy.types.Object,
+        description="The object whose Geometry Nodes built this part; the node tree sets its geometry, "
+                    "pivot and joint")
+    build_hash: bpy.props.StringProperty(
+        options={"HIDDEN"}, description="On a generator: the fingerprint of the node output its rig was "
+                                        "last built from")
+    aim_target: bpy.props.PointerProperty(
+        type=bpy.types.Object, description="The point this follower aims at (fit_follow_aim); Simbox "
+                                           "points the part at it exactly")
 
     # ---- joint
     joint_type: bpy.props.EnumProperty(name="Joint", items=JOINT_ITEMS, default="FIXED", update=_joint_update)
@@ -616,6 +634,15 @@ class BiiRigSettings(bpy.types.PropertyGroup):
         description="The capability takes the Destination in the world, as the Crane's Move Arm "
                     "does, and makes it relative to the equipment's current pose. Off: the "
                     "Destination is relative to the equipment")
+    ik_use_max_distance: bpy.props.BoolProperty(
+        name="Max Distance", default=False,
+        description="The capability aborts without moving when the part would end up farther than "
+                    "Max Distance from the Destination (out of reach). Off: no limit by default; a "
+                    "caller can still pass one. The Crane's Move Arm always passes one (0.5 m "
+                    "unless set here)")
+    ik_max_distance: bpy.props.FloatProperty(
+        name="Max Distance", default=0.5, min=0.0, subtype="DISTANCE", unit="LENGTH",
+        description="Largest distance of the part from the Destination that still counts as reached")
     ik_orientation_weight: bpy.props.FloatProperty(
         name="Orientation Weight", default=0.01, min=0.0, precision=4, step=0.1,
         description="How much the orientation counts against the position (0: position only). "

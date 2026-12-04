@@ -7,7 +7,9 @@ export adds the Crane type's three capabilities:
   its current pose) and invokes the hook's IK capability with it (orientation weight 0.001 as in
   dProB's crane). The hook's frame has the equipment's axes at rest (rig_api.align_to_equipment),
   so the rotations Lift and Deliver pass, with dProB's up as up, are ones the hook can take: it
-  turns about up (hook swivel or slewing) to the cargo's rotation.
+  turns about up (hook swivel or slewing) to the cargo's rotation. It always passes a Max
+  Distance (the hook's own, else 0.5 m), so the IK capability aborts when the hook would miss
+  the Destination: Lift then attaches no cargo out of reach and Deliver detaches none in the air.
 - Lift and Deliver: dProB's own implementations from a sample crane (sample_graphs.py), with
   their attachment point replaced by the hook. They attach and
   detach the cargo and move the arm by invoking the Crane's Move Arm, so they use the wrapper.
@@ -29,6 +31,9 @@ MOVE_ARM, LIFT, DELIVER = sample_graphs.MOVE_ARM, sample_graphs.LIFT, sample_gra
 MOVE_ARM_OUTPUT = sample_graphs.PROCESSES_OUTPUT
 PROCESSES_KEY = "BII.ScriptableEquipment.EquipmentTypes.Crane.Processes"
 CRANE_ORIENTATION_WEIGHT = 0.001
+# meters: Move Arm's Max Distance when the hook's IK capability has none. Simbox's high-rise kit
+# refuses a crane move that misses by more than this too
+CRANE_MAX_DISTANCE = 0.5
 
 def _port(name):
     return ik_capability.port(name)
@@ -68,11 +73,19 @@ def move_arm_wrapper(equipment_id, capability):
     # dProB's own crane (0.001): the position counts far more than the rotation. Not 0: the small
     # weight turns the hook to the cargo's heading and keeps it level within each IK pass, so the
     # pitch reversal loop converges
-    fixed = [{"Node": {"Guid": call}, "InputSlotId": {"Guid": i["Id"]["Guid"]},
-              "Value": {"Value": CRANE_ORIENTATION_WEIGHT, "$case": "Double"}
-              if i["Name"].get("Text") == "Orientation Weight"
-              else i["DefaultValue"]}
-             for i in sig["Inputs"] if i.get("DefaultValue") is not None]
+    # Max Distance always: the hook's own limit, else CRANE_MAX_DISTANCE. Lift attaches the cargo
+    # where the hook is after Move Arm, so the capability must abort when the hook misses it
+    def value(i):
+        name = i["Name"].get("Text")
+        if name == "Orientation Weight":
+            return {"Value": CRANE_ORIENTATION_WEIGHT, "$case": "Double"}
+        if name == ik_capability.MAX_DISTANCE and i.get("DefaultValue") is None:
+            return ik_capability.unit_value("PRISMATIC", CRANE_MAX_DISTANCE)
+        return i["DefaultValue"]
+
+    fixed = [{"Node": {"Guid": call}, "InputSlotId": {"Guid": i["Id"]["Guid"]}, "Value": value(i)}
+             for i in sig["Inputs"]
+             if i.get("DefaultValue") is not None or i["Name"].get("Text") == ik_capability.MAX_DISTANCE]
     meta = lambda n, x, y: {"Node": {"Guid": n}, "Description": None, "Xpos": 32.0 * x, "Ypos": 32.0 * y}
     nodes = [{"Collection": {"EquipmentId": equipment_id, "$case": "Custom"}, "CapabilityId": {"Guid": cap_id},
               "Id": {"Guid": call}, "$case": "CapabilityInvocation"},

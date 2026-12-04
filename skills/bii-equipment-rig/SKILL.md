@@ -1,6 +1,6 @@
 ---
 name: bii-equipment-rig
-description: Rig a model in Blender as a dProB scriptable equipment with the BII Tools plugin (equipment rigs) - set joints (revolute, prismatic, ball), axes, limits and pivots, couple joints, add inverse kinematics capabilities, make it a dProB Crane (anything that carries cargo with IK - mobile or tower crane, excavator, loader arm), preview the movements, and export a .dequip file for dProB. Use when the user asks to rig, set up joints for, make movable, or export a crane, excavator, vehicle, door or other machine as dProB equipment (.dequip), or to check or update such a file.
+description: Rig a model in Blender as dProB or Simbox equipment with the BII Tools plugin (equipment rigs) - set joints (revolute, prismatic, ball), axes, limits and pivots, couple joints, add inverse kinematics capabilities, make it a dProB Crane (anything that carries cargo with IK - mobile or tower crane, excavator, loader arm), preview the movements, and export a .dequip file for dProB or an entity bundle for the Simbox library. Also builds equipment generators: Geometry Nodes that build a parametric model and its rig from inputs (BII Part nodes, build_from_nodes). Use when the user asks to rig, set up joints for, make movable, or export a crane, excavator, vehicle, door or other machine as dProB equipment (.dequip) or as a Simbox bundle, or to check or update such a file, or to build, change or run a Geometry Nodes generator for equipment (portal crane, parametric crane, config-driven equipment).
 ---
 
 # Rig a dProB equipment (BII Tools)
@@ -29,6 +29,11 @@ work on.
 
 `equipment/README.md` of the BII Tools extension has the details. Angles are degrees, lengths
 meters, objects can be names. Errors raise `RigError`/`ValueError`: show the message to the user.
+
+Equipment built by Geometry Nodes (a generator: an object whose node tree outputs BII Part
+nodes) is not rigged by hand. Read [generators.md](generators.md) to build, change or run one.
+Its parts are locked against `set_joint` and the other setters of what the tree sets; change the node tree
+instead. The rig follows the tree by itself.
 
 [rigging-patterns.md](rigging-patterns.md) shows how to build common mechanisms from joints
 (hinges, telescopes, parts that stay level, hoist and hook, trolleys, cylinders, booms with
@@ -140,6 +145,12 @@ rig.set_crane_hook("Machine", "Load Point")                # anything that carri
 - The capability first turns the top-most unlimited joint (slewing) so that the target part points
   at the destination, and starts limited joints away from their limits. Its input Position Only
   ignores the destination's rotation.
+- `max_distance` (meters, default None): the default of the capability's optional Max Distance
+  input. When the part would end up farther than that from the destination, the capability
+  aborts and moves nothing, instead of moving to the closest pose the IK found. Without it, a
+  caller can still pass a limit. Set one when scripts must not move the machine for targets out
+  of reach, for example 0.1 to 0.5 m. The Crane's Move Arm always passes one: the hook's, else
+  0.5 m.
 - A load point's frame should have the equipment's axes (`add_point` does that,
   `align_to_equipment` fixes an existing one): then a destination rotation with dProB's up as up
   is one a hanging hook can take. `problems` warns otherwise.
@@ -150,7 +161,8 @@ rig.set_crane_hook("Machine", "Load Point")                # anything that carri
 - `set_crane_hook` makes the equipment a dProB Crane: Move Arm (on the hook's IK capability),
   Lift and Deliver (attach and detach cargo at the hook's attachment point; the cargo keeps the
   rotation the user gives it if the hook can turn: give it a swivel). It aligns a fixed hook
-  point with the equipment's axes.
+  point with the equipment's axes. Cargo out of reach makes Lift and Deliver abort with an
+  error (Max Distance, see above), so Lift never attaches cargo the hook did not reach.
   dProB treats anything as a crane that moves cargo with IK: mobile and tower cranes, excavators,
   loader arms, gantries. Ask the user whether they want it.
 
@@ -187,8 +199,50 @@ check = rig.verify("Machine")
   replace the earlier asset when they import it again.
 
 - `rig.verify_ik(target, [points])` runs the exported IK capability (the graph in the file)
-  and compares it with the preview; run it for a few of your IK test targets.
+  and compares it with the preview; run it for a few of your IK test targets. With a Max
+  Distance, add a target far out of reach: its `aborted` must hold the error message, and
+  `aborted` must be None for the reachable ones.
 - Check the direction: `rig.to_dprob(root, point_in_front_of_the_machine)` must have a positive
   Z (forward) and the right height in Y (up).
 
 `rig.read_dequip(path)` shows what a .dequip contains (parts, joints, capabilities).
+
+## 6. Simbox
+
+Ask the user which application the equipment is for: dProB, Simbox or both. The joints, pivots,
+limits and the preview are the same for both; the rest differs. The Simbox section of the
+extension's `equipment/README.md` has the details.
+
+```python
+rig.set_simbox("Slew", max_speed=12)                  # rated speed: deg/s or m/s, from the data sheet
+rig.set_simbox("Outrigger FL Beam", outrigger=True)   # moved only by Toggle Outriggers
+res = rig.export_simbox("Machine", r"C:\path\simbox")  # writes C:\path\simbox\<root name>\
+```
+
+- A rig with a crane hook becomes a Simbox crane: Simbox solves the IK and runs Pick Up, Swing to
+  Position and Drop itself. Do not build anything for Simbox from the dProB crane concepts
+  (Lift, Deliver, hook alignment, IK settings); the dProB IK preview says nothing about Simbox.
+- Reach in Simbox: the high-rise kit computes the crane's reach from the joint limits (root to
+  hook) and refuses a move that misses by more than 0.5 m (out of reach, too close, off the work
+  line). The bundle has no reach field, and dProB's Max Distance does not travel. Give every
+  horizontal prismatic joint (trolley, telescope) limits: Simbox reads a missing limit as 0.
+- The hoist (a prismatic joint above the hook that points down) hangs the hook upright in
+  Simbox: a level joint is not needed there. Rig it anyway if the equipment is for dProB too.
+- Hydraulic cylinders: `fit_follow_aim` (pattern Hydraulic cylinders) also tells Simbox the
+  target, which then points the cylinder at it exactly.
+- Joint speeds: ask for them or take them from the data sheet (slewing deg/s, luffing deg/s,
+  telescope m/s, hoist m/s); without them Simbox does not pace those joints.
+- Tell the user `res["notes"]` (what Simbox does differently with this rig), the triangle count
+  against `res["triangle_budget"]`, and the folder. Tell them how to use it (you cannot upload
+  it): upload the folder to the Simbox library as a bundled entity and import it into the
+  project from there (never into the project's explorer: that re-origins every .glb and the
+  parts leave their pivots), then reopen the session or compile the scripts so Simbox finds the
+  bundle, then drag the bundle (not `model.glb`) onto the viewport; a crane needs the high-rise
+  collection in the project. Outrigger: only for prismatic joints (Toggle Outriggers slides).
+- Without write access to a library (only administrators write the main library): a crane can
+  go in as one FBX, `rig.export_simbox_fbx("Machine", folder)`. The explorer converts an
+  uploaded `.fbx` to a static model, so: the user renames it to `.fbxraw`, uploads it into a
+  `cranes` folder, renames it back to `.fbx` there (or you do with the Simbox MCP's `move_file`),
+  then drops it on the viewport; Simbox builds the crane. It carries no joint speeds, outriggers
+  or description. With the Simbox MCP you can check it afterwards:
+  `get_available_bundles` lists it once found (`compile_scripts` makes Simbox look again).

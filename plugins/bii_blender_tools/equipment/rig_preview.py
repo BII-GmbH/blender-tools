@@ -41,6 +41,16 @@ def set_all(root, values):
         rig_props.set_preview_value(o, v)
 
 
+def _active_root(context):
+    """The rig of the active object; for a generator, the rig it builds."""
+    from . import rig_nodes
+    o = context.object
+    root = rig_props.rig_root(o)
+    if root is None and rig_nodes.is_generator(o):
+        root = rig_nodes.root_of(o)
+    return root
+
+
 def reset(root):
     """Puts every joint of the rig back to its rest pose."""
     # the raw values: setting the properties would update the followers once per part
@@ -68,10 +78,10 @@ class BII_RIG_OT_sweep(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return rig_props.rig_root(context.object) is not None
+        return _active_root(context) is not None
 
     def invoke(self, context, event):
-        self.root = rig_props.rig_root(context.object)
+        self.root = _active_root(context)
         self.joints = rig_props.joints(self.root)
         if not self.joints:
             self.report({"WARNING"}, "The rig has no joints")
@@ -117,10 +127,10 @@ class BII_RIG_OT_reset_preview(bpy.types.Operator):
 
     @classmethod
     def poll(cls, context):
-        return rig_props.rig_root(context.object) is not None
+        return _active_root(context) is not None
 
     def execute(self, context):
-        reset(rig_props.rig_root(context.object))
+        reset(_active_root(context))
         return {"FINISHED"}
 
 

@@ -29,7 +29,7 @@ Read [AGENTS.md](AGENTS.md) first: the rules for code, tests and what must not b
 
 | Skill | Needs | Task |
 | --- | --- | --- |
-| `bii-equipment-rig` | BII Tools 0.2.0 or newer | Rig a model and export it as dProB equipment (`.dequip`) |
+| `bii-equipment-rig` | BII Tools 0.2.0 or newer (Simbox, Geometry Nodes generators: 0.3.0) | Rig a model and export it as dProB equipment (`.dequip`) or a Simbox bundle |
 | `bii-plan-placement` | BII Import 0.5.0 or newer, BII Umgebung 1.30.0 or newer | Import, place, crop and check plans |
 | `bii-signal-placement` | BII Import 0.5.0 or newer, `DB_Signale.blend` of the BII asset library | Place configured DB signals from placed plans |
 | `bii-kabelkanal-placement` | BII Import 0.5.0 or newer, `Kabelkanäle.blend` of the BII asset library | Build the cable troughs (Kabelkanäle) of Kabeltiefbau plans |

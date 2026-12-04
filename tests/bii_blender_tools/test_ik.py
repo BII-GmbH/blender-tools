@@ -232,7 +232,8 @@ class CapabilityTest(IkTestCase):
         sig, impl = caps[0]["Signature"], caps[0]["Implementation"]
         self.assertEqual([i["Name"].get("Text") or i["Name"].get("LocalizationKey") for i in sig["Inputs"]],
                          ["BII.ScriptableTemplates.Capabilities.SelfInput", "Destination", "Duration",
-                          "Iterations", "Orientation Weight", "Start Away from Limits", "Position Only", "Passes"])
+                          "Iterations", "Orientation Weight", "Start Away from Limits", "Position Only", "Passes",
+                          "Max Distance"])
         defaults = {i["Name"].get("Text"): i["DefaultValue"] for i in sig["Inputs"]}
         self.assertAlmostEqual(defaults["Orientation Weight"]["Value"], 0.001, places=6)
         g = impl["GraphData"]
@@ -551,7 +552,7 @@ class CraneTypeTest(IkTestCase):
         for c in g["DataConnections"]:
             if c["ToNode"]["Guid"] == call["Id"]["Guid"]:
                 self.assertIn(c["InputSlotId"]["Guid"], cap_inputs)
-        self.assertEqual(len(g["FixedInputs"]), 5)       # the IK settings (the capability's defaults)
+        self.assertEqual(len(g["FixedInputs"]), 6)       # the IK settings (the capability's defaults), Max Distance
         fixed = {f["InputSlotId"]["Guid"]: f["Value"]["Value"] for f in g["FixedInputs"]}
         names = {i["Id"]["Guid"]: i["Name"].get("Text") for i in cap["Signature"]["Inputs"]}
         self.assertIs({names[k]: v for k, v in fixed.items()}["Position Only"], False)
@@ -950,6 +951,107 @@ class TrialHelpersTest(IkTestCase):
         for r in res:
             self.assertLess(r["position_error_m"], 0.01, r)
             self.assertLess(r["max_joint_difference"], 1e-4, r)
+
+    def test_max_distance_aborts_out_of_reach(self):
+        """With a Max Distance the capability aborts (moves nothing) when the part would end up
+        farther than that from the Destination; a reachable target moves as before."""
+        root = truck_crane()
+        rig.set_ik_target("HookPoint", orientation_weight=0.001, max_distance=0.3)
+        self.assertAlmostEqual(rig.describe_joint("HookPoint")["ik"]["max_distance_m"], 0.3, places=6)
+        rig.export(root, self.path)
+        model = dequip_format.read(self.path).model
+        cap = model["CustomCapabilities"][0]
+        limit = next(i for i in cap["Signature"]["Inputs"] if i["Name"].get("Text") == "Max Distance")
+        self.assertTrue(limit["IsOptional"])
+        self.assertEqual(limit["Type"], ik_capability.atomic("Length"))
+        self.assertAlmostEqual(limit["DefaultValue"]["Value"]["SiValue"], 0.3)
+        cases = [n.get("Node", n)["$case"] for n in cap["Implementation"]["GraphData"]["Nodes"]]
+        self.assertEqual(cases.count("AbortNode"), 1)
+        near, far = rig.verify_ik("HookPoint", [(0, 8, 2), (0, 300, 2)])
+        self.assertIsNone(near["aborted"], near)
+        self.assertLess(near["position_error_m"], 0.01, near)
+        self.assertIn("cannot reach", far["aborted"])
+        self.assertIn(f"end up {far['position_error_m']:.2f} m from it", far["aborted"])   # distance and limit
+        self.assertIn("Max Distance of 0.30 m", far["aborted"])
+        self.assertGreater(far["position_error_m"], 100)
+        # the caller can lift the limit, or pass its own
+        far, = rig.verify_ik("HookPoint", [(0, 300, 2)], max_distance=None)
+        self.assertIsNone(far["aborted"])
+        # the graph measures the distance the part misses by: a limit just below it aborts, above not
+        miss = far["position_error_m"]
+        self.assertIsNotNone(rig.verify_ik("HookPoint", [(0, 300, 2)], max_distance=miss * 0.99)[0]["aborted"])
+        self.assertIsNone(rig.verify_ik("HookPoint", [(0, 300, 2)], max_distance=miss * 1.01)[0]["aborted"])
+        # joints above the IK root count with their current values (the cab turned, not moved)
+        rig.set_ik_target("HookPoint", root_joint="Boom")
+        rig.preview(root, {"Cab": 30})
+        rig.export(root, self.path)
+        far, = rig.verify_ik("HookPoint", [(40, 0, 2)], max_distance=None)
+        miss = far["position_error_m"]
+        self.assertGreater(miss, 1.0)
+        self.assertIsNotNone(rig.verify_ik("HookPoint", [(40, 0, 2)], max_distance=miss * 0.99)[0]["aborted"])
+        self.assertIsNone(rig.verify_ik("HookPoint", [(40, 0, 2)], max_distance=miss * 1.01)[0]["aborted"])
+
+    def test_no_max_distance_by_default(self):
+        root = truck_crane()
+        rig.set_ik_target("HookPoint", orientation_weight=0.001)
+        self.assertIsNone(rig.describe_joint("HookPoint")["ik"]["max_distance_m"])
+        rig.export(root, self.path)
+        cap = dequip_format.read(self.path).model["CustomCapabilities"][0]
+        limit = next(i for i in cap["Signature"]["Inputs"] if i["Name"].get("Text") == "Max Distance")
+        self.assertIsNone(limit["DefaultValue"])
+        far, = rig.verify_ik("HookPoint", [(0, 300, 2)])
+        self.assertIsNone(far["aborted"])
+        rig.set_ik_target("HookPoint", max_distance=2.0)
+        rig.set_ik_target("HookPoint", max_distance=None)
+        self.assertIsNone(rig.describe_joint("HookPoint")["ik"]["max_distance_m"])
+        with self.assertRaises(RigError):
+            rig.set_ik_target("HookPoint", max_distance=-1)
+
+    def test_crane_lift_aborts_out_of_reach(self):
+        """Move Arm always passes a Max Distance (0.5 m when the hook has none), so the hook's
+        capability aborts for cargo out of reach. Lift runs Move Arm before it attaches the cargo,
+        so the abort stops it before the attach."""
+        from bii_blender_tools.equipment import crane_type, sample_graphs
+        root = truck_crane()
+        rig.set_crane_hook(root, "HookPoint")
+        rig.export(root, self.path)
+        model = dequip_format.read(self.path).model
+        ids = {e["Name"]: e["Id"] for e in dequip_format.walk(model["HierarchyRoots"])}
+        impls = {i["CapabilityId"]["Guid"]: i for i in model["EquipmentTypeImplementations"][0]["Implementations"]}
+        move_arm = impls[crane_type.MOVE_ARM]
+        cap = next(c for c in model["CustomCapabilities"]
+                   if c["Signature"]["Id"]["Guid"] == bpy.data.objects["HookPoint"].bii_rig.ik_capability_id)
+        limit = next(i for i in cap["Signature"]["Inputs"] if i["Name"].get("Text") == "Max Distance")
+        fixed = {f["InputSlotId"]["Guid"]: f["Value"] for f in move_arm["Implementation"]["GraphData"]["FixedInputs"]}
+        self.assertAlmostEqual(fixed[limit["Id"]["Guid"]]["Value"]["SiValue"], crane_type.CRANE_MAX_DISTANCE)
+
+        setup = ik_chain.Setup("HookPoint")
+        state = {k: 0.0 for k in ik_solver.rig_from_model(model["HierarchyRoots"])[0]}
+        for name, v in setup.start_values.items():
+            state[ids[name]] = v
+        place = np.eye(4)
+        place[:3, 3] = (100.0, 0.0, -20.0)
+
+        def move(x, y, z):
+            target = place @ np.array([[1, 0, 0, x], [0, 1, 0, y], [0, 0, 1, z], [0, 0, 0, 1.0]])
+            return ik_capability.simulate_type_capability(
+                move_arm, model, {ik_capability.port("Self"): "self", ik_capability.port("Destination"): target,
+                                  ik_capability.port("Duration"): 10.0}, state, place)
+
+        self.assertTrue(move(1.0, 2.0, -7.0))                 # in reach: the joints move
+        with self.assertRaises(ik_capability.Aborted):
+            move(1.0, 2.0, -400.0)                            # 400 m away: aborts, nothing moves
+
+        # Lift: Start -> Branch (already lifting?) -> Move Arm -> Attach
+        lift = impls[crane_type.LIFT]["Implementation"]["GraphData"]
+        nodes = {n.get("Node", n)["Id"]["Guid"]: n.get("Node", n)["$case"] for n in lift["Nodes"]}
+        nexts = {c["FromNode"]["Guid"]: c["ToNode"]["Guid"] for c in lift["ExecutionConnections"]
+                 if c["SuccessionSlotId"]["Guid"] in (ik_capability.SUCCESSOR, sample_graphs.BRANCH_FALSE)}
+        node, order = lift["FirstNodeId"]["Guid"], []
+        while node in nexts:
+            node = nexts[node]
+            order.append(nodes.get(node))
+        self.assertLess(order.index("CapabilityInvocation"), order.index("AttachToAttachmentPointNode"))
 
     def test_global_destination(self):
         """Global Destination: the Destination is a GlobalPose, made relative to the equipment's
