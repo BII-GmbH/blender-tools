@@ -22,7 +22,7 @@ import math
 import bpy
 from mathutils import Euler, Matrix, Vector
 
-from . import dequip_format, ik_chain, rig_export, rig_preview, rig_props
+from . import dequip_format, ik_chain, rig_export, rig_nodes, rig_preview, rig_props, simbox_export
 from .rig_props import RigError
 
 ALIGN_TOLERANCE_DEG = rig_export.ALIGN_TOLERANCE_DEG
@@ -30,7 +30,7 @@ ALIGN_TOLERANCE_DEG = rig_export.ALIGN_TOLERANCE_DEG
 JOINT_TYPES = dequip_format.JOINT_TYPES
 
 
-def _obj(o):
+def _find(o):
     if isinstance(o, str):
         found = bpy.data.objects.get(o)
         if found is None:
@@ -41,8 +41,32 @@ def _obj(o):
     return o
 
 
+def _obj(o):
+    """The object (or its name). A part built by Geometry Nodes is brought up to date with its
+    generator first."""
+    found = _find(o)
+    gen = found.bii_rig.generator
+    if gen is not None and not rig_nodes.building():
+        rig_nodes.sync(gen)
+        found = _find(o)
+    return found
+
+
+def _editable(o, what="its joint"):
+    """Raises for a part built by Geometry Nodes: the node tree sets its geometry, pivot and joint."""
+    gen = o.bii_rig.generator
+    if gen is not None and not rig_nodes.building():
+        raise RigError(f"{o.name} is built by the Geometry Nodes of {gen.name}, which set {what}; change "
+                       "the node tree (its BII Part node) instead")
+    return o
+
+
 def _root(o):
+    """The rig root of an object; for a generator, the root of the rig it builds (built now if
+    its node output changed)."""
     obj = _obj(o)
+    if rig_nodes.is_generator(obj):
+        return rig_nodes.sync(obj)
     root = rig_props.rig_root(obj)
     if root is None:
         raise RigError(f"{obj.name} is not part of a rig; make_rig() its top object first")
@@ -114,6 +138,48 @@ def rig_of(obj):
     return root.name if root else None
 
 
+# ------------------------------------------------------------------ rigs from Geometry Nodes
+
+def part_node_group():
+    """The "BII Part" node group (created in the file if missing) and returns its name. A generator's
+    Geometry Nodes output one BII Part, the rig root; its Children input takes the parts below it.
+    See rig_nodes for what it writes."""
+    return rig_nodes.part_node_group().name
+
+
+def build_from_nodes(generator):
+    """Builds or updates the rig from a generator object now: its Geometry Nodes output is one BII
+    Part (the rig root) with the other parts nested in its Children. One object per part; objects
+    of an earlier build are reused by name and keep the settings the node tree does not set (IK
+    name and solver settings, Drive, preview). Parts gone from the output are deleted. The
+    generator is shown as wire and left out of renders; it is not part of the rig. Returns
+    describe(root).
+
+    Usually not needed: every function here brings a generated rig up to date before it uses it,
+    and takes the generator in place of the rig root (describe(generator), export(generator, ...)).
+    In Blender's UI the rig follows the generator by itself."""
+    root = rig_nodes.build(_find(generator))
+    return describe(root)
+
+
+def generator_inputs(generator):
+    """{name: value} of the inputs of the generator's Geometry Nodes modifier."""
+    return rig_nodes.generator_inputs(_obj(generator))
+
+
+def set_generator_inputs(generator, values):
+    """Sets inputs of the generator's Geometry Nodes modifier by name, {name: value} (lengths in
+    meters, angles in radians, as the modifier stores them). The rig follows on its next use."""
+    rig_nodes.set_generator_inputs(_obj(generator), values)
+    return rig_nodes.generator_inputs(_obj(generator))
+
+
+def generator_of(obj):
+    """Name of the generator object a part was built from, or None (a part rigged by hand)."""
+    gen = rig_nodes.generator_of(_obj(obj))
+    return gen.name if gen else None
+
+
 # ------------------------------------------------------------------ joints
 
 def _axis(j, axis, obj=None, world=False):
@@ -153,7 +219,7 @@ def set_joint(obj, joint_type, axis=None, limits="keep", visible=None, attachmen
         be attached to the part in dProB.
     Returns describe_joint(obj).
     """
-    o = _obj(obj)
+    o = _editable(_obj(obj))
     if rig_props.rig_root(o) is None:
         raise RigError(f"{o.name} is not part of a rig")
     jt = joint_type.upper()
@@ -193,7 +259,7 @@ def set_joint(obj, joint_type, axis=None, limits="keep", visible=None, attachmen
 
 def clear_joint(obj):
     """Makes the object's joint FIXED (and puts it back to its rest pose)."""
-    o = _obj(obj)
+    o = _editable(_obj(obj))
     o.bii_rig.joint_type = "FIXED"
     rig_props.clear_preview(o)
 
@@ -219,6 +285,7 @@ def describe_joint(obj, _worlds=None):
     j = o.bii_rig
     d = {"object": o.name, "joint": j.joint_type, "visible": j.visible,
          "attachment_point": j.attachment_point, "element_id": j.element_id,
+         "generator": j.generator.name if j.generator else None,
          "pivot_world": tuple(round(float(v), 6) for v in _rest_world_full(o, _worlds)[:3, 3])}
     if j.joint_type in ("REVOLUTE", "PRISMATIC"):
         d["axis"] = j.axis.replace("NEG_", "-") if j.axis != "CUSTOM" else tuple(j.custom_axis)
@@ -235,6 +302,8 @@ def describe_joint(obj, _worlds=None):
     elif j.joint_type == "BALL":
         d["preview_deg"] = tuple(math.degrees(v) for v in j.preview_ball)
     if j.joint_type in ("REVOLUTE", "PRISMATIC"):
+        d["simbox"] = {"max_speed": j.max_speed or None, "outrigger": j.outrigger,
+                       "aim_target": j.aim_target.name if j.aim_target else None}
         d["drive"] = j.drive
         if j.drive == "FOLLOW":
             d["follow"] = [(t.leader.name if t.leader else None, t.factor) for t in j.drive_terms]
@@ -244,7 +313,8 @@ def describe_joint(obj, _worlds=None):
         d["ik"] = {"name": j.ik_name or f"Move {o.name}", "root_joint": j.ik_root.name if j.ik_root else None,
                    "iterations": j.ik_iterations, "passes": j.ik_loops,
                    "orientation_weight": j.ik_orientation_weight, "seed_margin": j.ik_seed_margin,
-                   "global_destination": j.ik_global_destination, "capability_id": j.ik_capability_id}
+                   "global_destination": j.ik_global_destination, "capability_id": j.ik_capability_id,
+                   "max_distance_m": j.ik_max_distance * _unit_scale() if j.ik_use_max_distance else None}
     return d
 
 
@@ -266,6 +336,7 @@ def describe(root):
     return {"root": r.name, "equipment_id": r.bii_rig.equipment_id, "export_path": r.bii_rig.export_path,
             "forward": {"POS_Y": "+Y", "NEG_Y": "-Y", "POS_X": "+X", "NEG_X": "-X"}[r.bii_rig.forward],
             "description": r.bii_rig.asset_description,
+            "simbox_id": r.bii_rig.simbox_id or f"bii.{simbox_export.slug(r.name)}",
             "crane_hook": r.bii_rig.crane_hook.name if r.bii_rig.crane_hook else None,
             "parts": len(rig_props.rig_objects(r)), "joints": [o.name for o in rig_props.joints(r)],
             "tree": node(r), "problems": [f"{s}: {t}" for s, t in rig_export.problems(r)]}
@@ -322,6 +393,7 @@ def set_follow(obj, leaders, offset=0.0):
     o = _jointed(obj)
     restore = _save_drive(o)
     j = o.bii_rig
+    j.aim_target = None
     j.drive_terms.clear()
     for leader, factor in leaders:
         t = j.drive_terms.add()
@@ -421,6 +493,7 @@ def fit_follow_aim(part, leader, target, samples=9, value_range=None, exact_at="
         rig_props.update_followers(root)
         bpy.context.view_layer.update()
     set_follow(p, [(l, factor)], offset=math.degrees(offset))
+    p.bii_rig.aim_target = t
     return {"factor": factor, "offset_deg": math.degrees(offset), "worst_error_deg": math.degrees(worst),
             "samples": n}
 
@@ -442,7 +515,8 @@ def set_free(obj):
 # ------------------------------------------------------------------ IK
 
 def set_ik_target(obj, enabled=True, name=None, root_joint="keep", iterations=None, loops=None,
-                  orientation_weight=None, description=None, seed_margin=None, global_destination=None):
+                  orientation_weight=None, description=None, seed_margin=None, global_destination=None,
+                  max_distance="keep"):
     """Exports an IK capability for the part: "move it to a pose" with dProB's IK node.
 
     name: capability name (default "Move <object>"). root_joint: lowest joint the IK may move
@@ -456,11 +530,17 @@ def set_ik_target(obj, enabled=True, name=None, root_joint="keep", iterations=No
     global_destination: True: the capability takes the Destination in the world (GlobalPose) and
     makes it relative to the equipment's current pose, as the Crane's Move Arm does; False
     (default): relative to the equipment (LocalPose).
+    max_distance: meters, the default of the capability's Max Distance input: it aborts without
+    moving when the part would end up farther than this from the Destination (out of reach).
+    None: no limit by default (a caller can still pass one; the Crane's Move Arm always passes
+    the hook's limit, else 0.5 m). "keep": unchanged.
     """
     o = _obj(obj)
     if rig_props.rig_root(o) is None:
         raise RigError(f"{o.name} is not part of a rig")
     j = o.bii_rig
+    if bool(enabled) != j.ik_target:
+        _editable(o, "whether it is an IK target")
     j.ik_target = bool(enabled)
     if name is not None:
         j.ik_name = name
@@ -478,6 +558,12 @@ def set_ik_target(obj, enabled=True, name=None, root_joint="keep", iterations=No
         j.ik_seed_margin = float(seed_margin)
     if global_destination is not None:
         j.ik_global_destination = bool(global_destination)
+    if max_distance != "keep":
+        if max_distance is not None and float(max_distance) < 0:
+            raise RigError("max_distance must not be negative")
+        j.ik_use_max_distance = max_distance is not None
+        if max_distance is not None:
+            j.ik_max_distance = float(max_distance) / _unit_scale()
     if enabled:
         if j.joint_type == "FIXED":
             j.attachment_point = True       # dProB reads a fixed target's pose from its attachment point
@@ -497,6 +583,7 @@ def set_crane_hook(root, hook):
     pass (up is up) are ones it can take.
     """
     r = _root(root)
+    _editable(r, "the crane hook")
     if hook is None:
         r.bii_rig.crane_hook = None
         return None
@@ -575,7 +662,7 @@ def ik_destination(obj):
 def set_pivot(obj, point_world):
     """Moves the object's origin (the joint's pivot) to a world point. Its geometry and its
     children stay where they are. A mesh or curve shared with other objects is made single-user."""
-    o = _obj(obj)
+    o = _editable(_obj(obj), "its pivot")
     target = Vector(point_world)
     root = rig_props.rig_root(o)
     saved = {}
@@ -612,7 +699,7 @@ def rotate_parts(objects, pivot_world, axis_world, degrees):
     rigid group), for example to re-pose a hook block that is modeled tilted for transport.
     Objects whose parent is also in the list move with it. Works in the rest pose; the joint
     preview is restored afterwards. Returns the names turned."""
-    objs = [_obj(o) for o in objects]
+    objs = [_editable(_obj(o), "its placement") for o in objects]
     root = rig_props.rig_root(objs[0]) if objs else None
     saved = {}
     if root is not None:
@@ -694,7 +781,7 @@ def _verify_placement():
     return m
 
 
-def verify_ik(obj, targets_world, path=None, position_only=True):
+def verify_ik(obj, targets_world, path=None, position_only=True, max_distance="default"):
     """Runs the IK capability of a part as exported (the graph in the .dequip, with a port of
     dProB's IK node) for world targets, and compares it with the Blender preview's solve.
 
@@ -705,6 +792,10 @@ def verify_ik(obj, targets_world, path=None, position_only=True):
     part's distance from the target) and the largest joint difference to the preview.
     A capability with Global Destination runs with the equipment placed somewhere in the world
     (turned and moved), the target given in the world there.
+
+    max_distance: the Max Distance input in meters ("default": the capability's default, None:
+    no check). "aborted" is the capability's error message when it aborted (out of reach; it then
+    moves nothing and position_error_m is where the IK got), else None.
     """
     import numpy as np
     from . import ik_capability, ik_solver
@@ -733,14 +824,21 @@ def verify_ik(obj, targets_world, path=None, position_only=True):
             world = np.array(cur)
             world[:3, 3] = t
         dest = setup.destination(world)
-        if o.bii_rig.ik_global_destination:
-            placed = _verify_placement()
-            moves = ik_capability.simulate(cap, model, placed @ dest, state,
-                                           inputs={"Position Only": position_only}, subject_pose=placed)
-        else:
-            moves = ik_capability.simulate(cap, model, dest, state, inputs={"Position Only": position_only})
+        inputs = {"Position Only": position_only}
+        if max_distance != "default":
+            inputs[ik_capability.MAX_DISTANCE] = max_distance
+        aborted = None
+        try:
+            if o.bii_rig.ik_global_destination:
+                placed = _verify_placement()
+                moves = ik_capability.simulate(cap, model, placed @ dest, state, inputs=inputs, subject_pose=placed)
+            else:
+                moves = ik_capability.simulate(cap, model, dest, state, inputs=inputs)
+        except ik_capability.Aborted as e:
+            aborted, moves = str(e), {}
         values, _, _ = setup.solve(dest, position_only=position_only)
-        sim = ik_capability._Sim(model, {**state, **moves}, None)
+        got = moves if aborted is None else {by_name[n]: v for n, v in values.items() if n in by_name}
+        sim = ik_capability._Sim(model, {**state, **got}, None)
         reached = sim.point_pose(by_name[o.name])[:3, 3]
         diff = 0.0
         for name, v in values.items():
@@ -751,7 +849,7 @@ def verify_ik(obj, targets_world, path=None, position_only=True):
                     d = (d + math.pi) % (2 * math.pi) - math.pi
                 diff = max(diff, abs(d))
         out.append({"target": tuple(world[:3, 3]), "position_error_m": float(np.linalg.norm(reached - dest[:3, 3])),
-                    "max_joint_difference": diff})
+                    "max_joint_difference": diff, "aborted": aborted})
     return out
 
 
@@ -778,7 +876,7 @@ def align_to_equipment(obj):
     An IK capability's Destination is the target's frame: with this, a rotation whose up is dProB's
     up (what users and Lift and Deliver give) is one a hanging hook can take, and turning it about
     up turns the hook. Returns the angle it turned (degrees)."""
-    o = _obj(obj)
+    o = _editable(_obj(obj), "its axes")
     root = rig_props.rig_root(o)
     if root is None:
         raise RigError(f"{o.name} is not part of a rig")
@@ -814,7 +912,7 @@ def insert_joint(name, parent, children, pivot_world, axes_from=None, size=0.3):
     set_joint afterwards.
     """
     p = _obj(parent)
-    kids = [_obj(c) for c in children]
+    kids = [_editable(_obj(c), "its parent") for c in children]
     for c in kids:
         if c.parent is not p:
             raise RigError(f"{c.name} is not a child of {p.name}")
@@ -905,6 +1003,45 @@ def export(root, path=None):
     the same over exports.
     """
     return rig_export.export(_root(root), path)
+
+
+def export_simbox(root, folder):
+    """Writes the rig as a Simbox entity bundle: the folder <folder>/<root name>/ with entity.json,
+    model.glb, one .glb per part and the rig (high-rise.json for a rig with a crane hook,
+    rig/parts.json otherwise). Upload that folder to the Simbox library as a bundled entity.
+    Returns a report: path, id, kind, joints, triangles against Simbox's budget, notes."""
+    return simbox_export.export(_root(root), folder)
+
+
+def export_simbox_fbx(root, folder):
+    """Writes the crane rig (it needs a crane hook) as one FBX for Simbox's crane FBX flow:
+    <folder>/<root name> crane.fbx. Upload it into a Simbox project and drop it on the viewport;
+    Simbox builds the crane from it. It carries no joint speeds, outriggers or description."""
+    return simbox_export.export_fbx(_root(root), folder)
+
+
+def set_simbox(obj, max_speed=None, outrigger=None, bundle_id=None):
+    """Simbox settings. Joint: max_speed (rated speed, degrees or meters per second; 0 none),
+    outrigger (Simbox moves it only with Toggle Outriggers). Rig root: bundle_id (lowercase dotted,
+    default bii.<root name>)."""
+    o = _obj(obj)
+    j = o.bii_rig
+    if bundle_id is not None:
+        root = _root(o)
+        old, root.bii_rig.simbox_id = root.bii_rig.simbox_id, bundle_id
+        try:
+            simbox_export.bundle_id(root)
+        except RigError:
+            root.bii_rig.simbox_id = old
+            raise
+    if max_speed is not None or outrigger is not None:
+        _jointed(o)
+        _editable(o, "its Simbox speed and outrigger")
+        if max_speed is not None:
+            j.max_speed = float(max_speed)
+        if outrigger is not None:
+            j.outrigger = bool(outrigger)
+    return describe_joint(o)
 
 
 def verify(root, path=None, samples=3):

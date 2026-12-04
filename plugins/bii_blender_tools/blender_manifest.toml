@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "bii_blender_tools"
-version = "0.2.0"
+version = "0.3.0"
 name = "BII Tools"
 tagline = "IFC cleanup, dProB rail asset export, equipment rigs"
 maintainer = "BII GmbH"

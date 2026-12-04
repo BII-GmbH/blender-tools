@@ -6,9 +6,17 @@ For every rig object marked as IK target the export writes one custom capability
              equipment; with Global Destination a GlobalPose in the world, which the graph makes
              relative to the equipment's current pose as the Crane's Move Arm does), Duration,
              and the IK settings with the values from Blender as defaults:
-             Iterations, Orientation Weight, Start Away from Limits, Passes (with couplings)
+             Iterations, Orientation Weight, Start Away from Limits, Passes (with couplings),
+             and the optional Max Distance (Length; default from Blender or empty)
     output:  Processes (one Move Revolute/Prismatic/Ball Joint process per moved joint, all with
              the full duration, so they run together)
+
+Reach check: with a Max Distance, the graph reads after the moves where the target part is (the
+joints' current effective poses: dProB reads the state with the planned processes applied) and
+runs into an Abort node when that is farther than Max Distance from the Destination. Abort stops
+the whole script and discards its processes, so nothing moves and a calling Lift attaches no
+cargo. Without a Max Distance
+the part moves to wherever the IK got, as before.
 
 The graph follows dProB's built-in Crane "Move Arm": the Inverse Kinematics node computes the
 joint values. When joints of the rig follow others or hold their value (Drive), the IK node cannot
@@ -89,6 +97,12 @@ def port(name):
 
 
 SUCCESSOR = port("Successor")
+BRANCH_THEN, BRANCH_ELSE = port("Then"), port("When False")
+MAX_DISTANCE = "Max Distance"
+
+
+class Aborted(Exception):
+    """simulate(): the graph ran into an Abort node (dProB stops the script with its message)."""
 
 
 def flip_bit(element_id, index):
@@ -149,6 +163,7 @@ class Node:
         self.exec_in, self.exec_outs = exec_in, list(exec_outs)
         self.style = style              # "node" (with a header), "unnamed", "collapsed", "getter", "reroute"
         self.section = section
+        self.row_slots = None           # a branch: the slot whose path continues the row, then the others
         self.x = self.y = None
 
     @property
@@ -227,9 +242,9 @@ class Graph:
                         name, outs=[port("AttachmentPoint")], style="getter",
                         atomic_node=False), port("AttachmentPoint")
 
-    def input(self, slot, display):
+    def input(self, slot, display, optional=False):
         return self.add(self.unique(f"input {display}"), {"InputSlotId": {"Guid": slot}, "DisplayName": display,
-                                                          "FromOuterContext": False, "IsOptional": False,
+                                                          "FromOuterContext": False, "IsOptional": optional,
                                                           "$case": "InputGetter"},
                         display, outs=[port("Value")], style="getter", atomic_node=False), port("Value")
 
@@ -280,14 +295,14 @@ class Graph:
         return n, port(out)
 
 
-def _input_port(port_id, name, type_, description=None, localized=False, default=None):
+def _input_port(port_id, name, type_, description=None, localized=False, default=None, optional=False):
     text = ({"LocalizationKey": name, "$case": "Localized"} if localized else {"Text": name, "$case": "Plain"})
     desc = None
     if description:
         desc = ({"LocalizationKey": description, "$case": "Localized"} if localized
                 else {"Text": description, "$case": "Plain"})
     return {"Id": {"Guid": port_id}, "Name": text, "Type": type_, "DefaultValue": default,
-            "Description": desc, "IsOptional": False}
+            "Description": desc, "IsOptional": optional}
 
 
 def build(spec):
@@ -306,6 +321,7 @@ def build_graph(spec):
       attachment_point: True when the target is a fixed attachment point on the end joint
       root: (element id, name) of the IK root joint or None
       iterations, loops, orientation_weight, seed_margin: defaults of the capability's inputs
+      max_distance: default of the Max Distance input (meters) or None (no check by default)
       global_destination: the Destination is a GlobalPose (made relative to Self's current pose)
       joints: {element id: (name, kind)} of every joint involved
       chain: [element id] of the IK chain (root first)
@@ -328,7 +344,7 @@ def build_graph(spec):
     ins = {"Destination": g.id("input Destination"), "Duration": g.id("input Duration"),
            "Iterations": g.id("input Iterations"), "Orientation Weight": g.id("input Orientation Weight"),
            "Start Away from Limits": g.id("input Start Away from Limits"), "Passes": g.id("input Passes"),
-           "Position Only": g.id("input Position Only")}
+           "Position Only": g.id("input Position Only"), "Max Distance": g.id("input Max Distance")}
     inputs = [
         _input_port(port("Self"), SELF_NAME_KEY, atomic("Subject"), SELF_DESCRIPTION_KEY, localized=True),
         _input_port(ins["Destination"], "Destination", atomic("GlobalPose"),
@@ -354,6 +370,12 @@ def build_graph(spec):
         inputs.append(_input_port(ins["Passes"], "Passes", atomic("Int"),
                                   "IK passes; the following and held joints are set after each",
                                   default={"Value": int(spec["loops"]), "$case": "Int"}))
+    max_distance = spec.get("max_distance")
+    inputs.append(_input_port(ins["Max Distance"], MAX_DISTANCE, atomic("Length"),
+                              f"Abort without moving when {spec['target'][1]} would end up farther than "
+                              "this from the Destination (empty: no check)",
+                              default=None if max_distance is None else unit_value("PRISMATIC", max_distance),
+                              optional=True))
     out_id = g.id("output Processes")
     outputs = [{"Id": {"Guid": out_id}, "Name": {"Text": "Processes", "$case": "Plain"}, "Type": LIST_PROCESS,
                 "Description": None, "IsOptional": False}]
@@ -804,8 +826,63 @@ def build_graph(spec):
         g.then(move, s)
         prev, slot = each, LOOP_DONE
     g.section = None
+
+    # ---- reach check: with a Max Distance, abort when the part ended up farther than that from
+    # the Destination. dProB reads the state with the planned processes applied (its own Lift
+    # reads the hook's pose after Move Arm so too), and an abort discards them
+    g.section = "Check the reach"
+    lpt, lpos, length = atomic("LocalPose"), atomic("LocalPosition"), atomic("Length")
+    has_limit = g.add("has max distance", {"T": length, "$case": "HasValueNode"}, "Has Value",
+                      ins=[port("Input")], outs=[port("HasValue")], style="collapsed")
+    g.link(*g.input(ins["Max Distance"], MAX_DISTANCE, optional=True), has_limit, port("Input"))
+    check = g.add("check limit", {"$case": "BranchNode"}, "Branch", ins=[port("Condition")],
+                  exec_in=True, exec_outs=[BRANCH_THEN, BRANCH_ELSE])
+    g.link(has_limit, port("HasValue"), check, port("Condition"))
+    g.nodes[check].row_slots = (BRANCH_THEN, BRANCH_ELSE)
+    g.then(prev, check, slot)
+    reached = frame_of(spec["end_path"], spec["end"][1])        # current effective joint poses
+    if spec["attachment_point"]:
+        m = g.binary("MulNode", "Multiply", lpt, lpt, lpt)
+        g.link(*reached, m, port("A"))
+        g.link(*local_pose_of_target(), m, port("B"))
+        reached = (m, port("Result"))
+    gap = g.binary("SubtractNode", "Subtract", lpos, lpos, atomic("LocalOffset"), out="Difference")
+    g.link(unpack_local(reached, "unpack reached part"), port("Position"), gap, port("A"))
+    g.link(unpack_local(destination(), "unpack reach destination"), port("Position"), gap, port("B"))
+    distance = g.add("distance", {"TVec": atomic("LocalOffset"), "TMag": length, "$case": "MagnitudeNode"},
+                     "Magnitude", ins=[port("Offset")], outs=[port("Magnitude")], style="collapsed")
+    g.link(gap, port("Difference"), distance, port("Offset"))
+    farther = g.add("farther", {"TA": length, "TB": length, "$case": "CompareNode"}, "Compare",
+                    ins=[port("A"), port("B")], outs=[port("A < B"), port("A = B"), port("A > B")])
+    g.link(distance, port("Magnitude"), farther, port("A"))
+    g.link(*g.input(ins["Max Distance"], MAX_DISTANCE, optional=True), farther, port("B"))
+    out_of_reach = g.add("out of reach", {"$case": "BranchNode"}, "Branch", ins=[port("Condition")],
+                         exec_in=True, exec_outs=[BRANCH_THEN, BRANCH_ELSE])
+    g.link(farther, port("A > B"), out_of_reach, port("Condition"))
+    g.nodes[out_of_reach].row_slots = (BRANCH_ELSE, BRANCH_THEN)
+    g.then(check, out_of_reach, BRANCH_THEN)
+    abort = g.add("abort", {"$case": "AbortNode"}, "Abort", ins=[port("Error Message")], exec_in=True)
+    # the message with the distance and the limit: Format with both lengths in a list
+    args = g.add(g.unique("empty list"), {"T": length, "$case": "EmptyListNode"}, "Empty List",
+                 outs=[port("List")], style="collapsed"), port("List")
+    for src in ((distance, port("Magnitude")), g.input(ins["Max Distance"], MAX_DISTANCE, optional=True)):
+        app = g.add(g.unique("append"), {"T": length, "$case": "AppendNode"}, "Append",
+                    ins=[port("List"), port("Item")], outs=[port("New List")], style="collapsed")
+        g.link(*args, app, port("List"))
+        g.link(*src, app, port("Item"))
+        args = app, port("New List")
+    message = g.add("message", {"T": length, "$case": "FormatStringNode"}, "Format",
+                    ins=[port("Format"), port("Arguments")], outs=[port("Result")])
+    g.set(message, port("Format"),
+          {"Value": f"{spec['target'][1]} cannot reach the destination: it would end up {{0}} from it, "
+                    f"more than the {MAX_DISTANCE} of {{1}}", "$case": "String"})
+    g.link(*args, message, port("Arguments"))
+    g.link(message, port("Result"), abort, port("Error Message"))
+    g.then(out_of_reach, abort, BRANCH_THEN)
+    g.section = None
     g.nodes[end] = Node(end, None, "End", [out_id], [], True, [], "node", None)
-    g.then(prev, end, slot)
+    g.then(check, end, BRANCH_ELSE)
+    g.then(out_of_reach, end, BRANCH_ELSE)
     g.link(*g.var(pvid, pname), end, out_id)
 
     frames = layout(g, start)
@@ -932,6 +1009,14 @@ def layout(g, start):
             bottom[0] = max(bottom[0], y + n.height)
             x = nx + n.width + GAP_X * 2
             nexts = dict(succ.get(nid, ()))
+            if n.row_slots:
+                first = nexts.get(n.row_slots[0])
+                end_x = row(first, x, y) if first is not None and first not in placed else x
+                for slot in n.row_slots[1:]:
+                    other = nexts.get(slot)
+                    if other is not None and other not in placed:
+                        row(other, n.x + n.width + GAP_X * 2, bottom[0] + LANE_GAP)
+                return end_x
             if LOOP_BODY in nexts:
                 body_end = row(nexts[LOOP_BODY], x, y)
                 done = nexts.get(LOOP_DONE)
@@ -1042,7 +1127,15 @@ class _Run:
         n = self.nodes[node_id]
         case = n["$case"]
         if case == "InputGetter":
+            if n.get("IsOptional"):
+                return self.input_values.get(n["InputSlotId"]["Guid"])
             return self.input_values[n["InputSlotId"]["Guid"]]
+        if case == "HasValueNode":
+            return inp(node_id, "Input", optional=True) is not None
+        if case == "FormatStringNode":       # dProB shows lengths with their unit
+            return inp(node_id, "Format").format(*(f"{a:.2f} m" for a in inp(node_id, "Arguments")))
+        if case == "MagnitudeNode":
+            return float(np.linalg.norm(inp(node_id, "Offset")))
         if case == "Reroute":
             return inp(node_id, "Input")
         if case == "JointGetter":
@@ -1080,7 +1173,7 @@ class _Run:
             return math.fmod(inp(node_id, "Dividend"), inp(node_id, "Divisor"))      # C# %
         if case == "CompareNode":
             a, b = inp(node_id, "A"), inp(node_id, "B")
-            return {port("A < B"): a < b, port("A > B"): a > b, port("A == B"): a == b}[out_port]
+            return {port("A < B"): a < b, port("A > B"): a > b, port("A = B"): a == b}[out_port]
         if case == "OrNode":
             return bool(inp(node_id, "A")) or bool(inp(node_id, "B"))
         if case == "DeferredBranchNode":
@@ -1154,6 +1247,10 @@ class _Run:
                 self.outputs[(node_id, port("Output"))] = inp(node_id, "Input")
             elif case == "InverseKinematicsNode":
                 self._ik(node_id)
+            elif case == "BranchNode":
+                slot = BRANCH_THEN if inp(node_id, "Condition") else BRANCH_ELSE
+            elif case == "AbortNode":
+                raise Aborted(inp(node_id, "Error Message"))
             elif case == "GlobalMacro" and n["MacroId"] == LOOP_RANGE_MACRO:
                 first, last = inp(node_id, LOOP_FIRST), inp(node_id, LOOP_LAST)
                 include = inp(node_id, LOOP_INCLUDE_LAST, optional=True)
@@ -1191,7 +1288,7 @@ class _Run:
                 target = {"MoveRevoluteJointNode": "Target Angle", "MovePrismaticJointNode": "Target Offset",
                           "MoveBallJointNode": "Target Rotation"}[case]
                 joint = inp(node_id, "Joint")
-                sim.moves[joint] = inp(node_id, target)
+                sim.moves[joint] = sim.state[joint] = inp(node_id, target)    # later reads see the move
                 self.outputs[(node_id, port("Process"))] = (case, joint)
             else:
                 raise ValueError(f"cannot execute {case}")
@@ -1215,7 +1312,7 @@ class _Run:
 
 def _fixed_value(v):
     case = v["$case"]
-    if case in ("Int", "Double", "Bool"):
+    if case in ("Int", "Double", "Bool", "String"):
         return v["Value"]
     if case == "ValueWithUnit":
         return v["Value"]["SiValue"]
@@ -1228,7 +1325,7 @@ class _Sim:
         self.by_joint_id = {joint_id(e): e for e in self.joints}
         self.by_point_id = {attachment_point_id(e): e for e in self.fixed_parts}
         self.by_point_id.update({attachment_point_id(e): e for e in self.joints})
-        self.state = state
+        self.state = dict(state)
         self.subject_pose = np.eye(4) if subject_pose is None else subject_pose
         self.moves = {}
         self.capabilities = {c["Signature"]["Id"]["Guid"]: c for c in model.get("CustomCapabilities") or []}

@@ -385,6 +385,7 @@ class Setup:
             "loops": self.loops,
             "orientation_weight": self.weight,
             "seed_margin": self.seed_margin,
+            "max_distance": r.ik_max_distance * self.space.k if r.ik_use_max_distance else None,
             "global_destination": bool(r.ik_global_destination),
             "seeds": [eid[by_name[k]] for k in self.seed_ranges()],
             "end_path": [eid[o] for o in self.above + self.chain_objs],
