@@ -100,7 +100,7 @@ rc.min_lon, rc.max_lon = min(g[1] for g in geo) - m, max(g[1] for g in geo) + m
 rc.use_scene_origin = True
 bpy.ops.railway_chainage.scan()                                 # Strecken in the area
 for r in rc.routes:
-    r.selected = r.ref == "5102"                                # the plan's Strecke
+    r.selected = r.ref == "9998"                                # the plan's Strecke
 bpy.ops.railway_chainage.generate()                             # Kilometrierung lines
 bpy.ops.railway_chainage.generate_rails()                       # track axes
 rc.terrain_source = 'DEM'                                       # or 'FLAT'
@@ -165,7 +165,7 @@ image with exactly `plan_api.GRID_LABEL_QUESTION`, collect the answers as `(box 
 (`images[k]["boxes"][n - 1]` is the id of box n), then:
 
 ```python
-scale, rms, worst, warnings = plan_api.place_from_grid(plan, [(box_id, 3589300), ...], crs='DB_REF')
+scale, rms, worst, warnings = plan_api.place_from_grid(plan, [(box_id, 3601300), ...], crs='DB_REF')
 ```
 
 It checks every number against the grid, leaves misreads out (they appear in `warnings`) and
@@ -223,8 +223,8 @@ how it was placed and the residuals.
 reading):
 
 ```python
-marks = plan_api.km_marks(plan, km_range=(50.0, 70.0))   # [(u, v, "55,3")] PDF points; km_range picks the Strecke
-lines = plan_api.align_by_km(plan, marks, strecke="5102", unit='PDF')
+marks = plan_api.km_marks(plan, km_range=(10.0, 20.0))   # [(u, v, "12,3")] PDF points; km_range picks the Strecke
+lines = plan_api.align_by_km(plan, marks, strecke="9998", unit='PDF')
 r = plan_api.fit_to_plans(plan)                            # then onto the plans placed by grid
 ```
 
@@ -233,7 +233,7 @@ Check the report lines of `align_by_km`: residuals above 2 m mean wrong marks. S
 plans): read the marks as below.
 
 ```python
-lines = plan_api.align_by_km(plan, [(u, v, "53,9"), (u, v, "54,2"), (u, v, "")], strecke="5102", unit='SOURCE')
+lines = plan_api.align_by_km(plan, [(u, v, "10,9"), (u, v, "11,2"), (u, v, "")], strecke="9998", unit='SOURCE')
 ```
 Each point is the **km mark on the track**: the small circle (or tick) on the track line that the
 km label belongs to, never the center of the label text. The text stands beside the track, often

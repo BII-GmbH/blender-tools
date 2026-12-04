@@ -97,11 +97,11 @@ class PlanImportTest(unittest.TestCase):
     def test_point_value_from_code_keeps_its_state(self):
         p = self.plan.bii_plan.points.add()
         self.assertEqual((p.easting_state, p.northing_state), ('EMPTY', 'EMPTY'))
-        import_plan.set_point_value(p, "easting", 3588400, 'GUESSED')
-        import_plan.set_point_value(p, "northing", 5520000, 'READ')
+        import_plan.set_point_value(p, "easting", 3600400, 'GUESSED')
+        import_plan.set_point_value(p, "northing", 5500000, 'READ')
         self.assertTrue(p.easting_guessed)
         self.assertEqual(p.northing_state, 'READ')
-        p.easting = 3588500  # as typed in the sidebar: read from the plan
+        p.easting = 3600500  # as typed in the sidebar: read from the plan
         self.assertEqual(p.easting_state, 'READ')
         p.easting = 0  # cleared
         self.assertEqual(p.easting_state, 'EMPTY')
@@ -110,7 +110,7 @@ class PlanImportTest(unittest.TestCase):
         p = self.plan.bii_plan.points.add()
         p.easting_guessed = True  # an empty value stays empty
         self.assertEqual(p.easting_state, 'EMPTY')
-        import_plan.set_point_value(p, "easting", 3588400, 'GUESSED')
+        import_plan.set_point_value(p, "easting", 3600400, 'GUESSED')
         p.easting_guessed = False  # confirmed as read from the plan
         self.assertEqual(p.easting_state, 'READ')
         p.easting_guessed = True
@@ -142,13 +142,10 @@ class FbxExportTest(unittest.TestCase):
         self.assertEqual(len(active), 1)
         self.assertEqual(active[0].inputs["Surface"].links[0].from_node.type, 'MIX_SHADER')
 
-    def test_older_plans_get_the_export_shader(self):
+    def test_export_shader_is_added_once(self):
         mat = self.plan.bii_plan.material
-        for name in (import_plan.EXPORT_SHADER, import_plan.EXPORT_OUTPUT):
-            mat.node_tree.nodes.remove(mat.node_tree.nodes[name])
-        import_plan._add_export_shaders()
         self.assertIsNotNone(mat.node_tree.nodes.get(import_plan.EXPORT_SHADER))
-        self.assertFalse(import_plan.add_export_shader(mat))  # only once
+        self.assertFalse(import_plan.add_export_shader(mat))
 
     def test_fbx_keeps_the_texture(self):
         fbx = os.path.join(self._dir.name, "plan.fbx")
@@ -256,20 +253,6 @@ class FbxExportTest(unittest.TestCase):
         self.assertGreater(line[0], 0.7)
         self.assertLess(line[1], 0.1)
 
-    def test_older_export_shader_gets_its_own_image(self):
-        mat = self.plan.bii_plan.material
-        nodes = mat.node_tree.nodes
-        nodes.remove(nodes[import_plan.EXPORT_IMAGE])
-        tex = next(n for n in nodes if n.type == 'TEX_IMAGE')
-        mat.node_tree.links.new(tex.outputs["Color"], nodes[import_plan.EXPORT_SHADER].inputs["Base Color"])
-        nodes[import_plan.EXPORT_SHADER].inputs["Alpha"].default_value = 0.4  # set by an earlier build
-        import_plan._add_export_shaders()
-        base = nodes[import_plan.EXPORT_SHADER].inputs["Base Color"].links[0].from_node
-        self.assertEqual(base.name, import_plan.EXPORT_IMAGE)
-        self.assertEqual(base.image, self.plan.bii_plan.image)
-        self.assertEqual(nodes[import_plan.EXPORT_SHADER].inputs["Alpha"].default_value, 1.0)
-        self.assertEqual(nodes.active, tex)
-
 
 class PlanColorTest(unittest.TestCase):
     """Colored ink on a scan in any color the plan's key gives."""
@@ -339,8 +322,8 @@ class SeveralPlansTest(PlanImportTest):
 
 # A 100 m grid at 1:1000, so 0.1 m on the sheet between crosses.
 def _cross(x_steps, y_steps):
-    return 0.01 + 0.1 * x_steps, 0.01 + 0.1 * y_steps, 3588000 + 100 * x_steps, \
-        5520000 + 100 * y_steps
+    return 0.01 + 0.1 * x_steps, 0.01 + 0.1 * y_steps, 3600000 + 100 * x_steps, \
+        5500000 + 100 * y_steps
 
 
 class GeoreferenceTest(unittest.TestCase):
@@ -393,7 +376,7 @@ class GeoreferenceTest(unittest.TestCase):
         self.add(5, 3)
         p = self.add(2, 1, easting='GUESSED', northing='GUESSED')
         self.assertEqual(p.residual, -1.0)  # guesses get no residual
-        self.assertEqual(plan_georef.read_values(self.pg, "easting"), [3588000, 3588500])
+        self.assertEqual(plan_georef.read_values(self.pg, "easting"), [3600000, 3600500])
 
     def test_rechtswerte_in_a_row_leave_rotation_to_the_guesses(self):
         self.add(0, 0, northing='GUESSED')

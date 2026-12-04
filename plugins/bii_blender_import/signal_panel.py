@@ -500,12 +500,6 @@ def load_signal_object(path, asset, method):
     return obj
 
 
-def track_direction(context, point):
-    """Unit XY tangent of the nearest Umgebung track axis at point (x, y), or None."""
-    hit = nearest_track(context, point)
-    return hit[1] if hit else None
-
-
 def nearest_track(context, point):
     """(distance, tangent, nearest point) of the nearest Umgebung track axis at point (x, y), or None."""
     best = None

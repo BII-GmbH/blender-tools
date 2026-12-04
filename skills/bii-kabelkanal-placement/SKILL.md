@@ -42,8 +42,8 @@ KTB sheets may have no coordinate grid. If that is the case, place them by their
 
 ```python
 plan = bpy.data.objects["KTB_05"]
-marks = plan_api.km_marks(plan)              # [(u, v, "55,3")], PDF points
-report = plan_api.align_by_km(plan, marks, strecke="5240", unit='PDF')
+marks = plan_api.km_marks(plan)              # [(u, v, "12,3")], PDF points
+report = plan_api.align_by_km(plan, marks, strecke="9999", unit='PDF')
 fit = plan_api.fit_to_plans(plan, apply=True)
 result = {"marks": [m[2] for m in marks], "km": report[:2],
           "fit": {k: fit.get(k) for k in ("applied", "across_fixed", "along_fixed", "contrast", "move", "turn_deg")}}

@@ -25,7 +25,7 @@ from bii_blender_import import import_plan, plan_geo, plan_georef  # noqa: E402
 DPI = 300
 SIZE = (1800, 1200)  # 152.4 x 101.6 mm
 BASE = (0.04, 0.02)  # sheet meters of the cross at E0 / N0
-E0, N0 = 3588400, 5520000
+E0, N0 = 3600400, 5500000
 STEP = 50  # meters between crosses
 ANGLE = math.radians(30)  # east on the plan, against the sheet's x axis
 

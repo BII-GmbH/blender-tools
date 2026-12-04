@@ -40,13 +40,13 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(plan_km.parse_km("EÜ"))
 
     def test_landmark_label(self):
-        self.assertEqual(plan_km.parse_label("EÜ (Weg) 5240/5,504/1616"), ("5240", 5.504))
+        self.assertEqual(plan_km.parse_label("EÜ (Weg) 9999/1,234/0001"), ("9999", 1.234))
         self.assertEqual(plan_km.parse_label("5,4"), (None, 5.4))
         self.assertEqual(plan_km.parse_label("Weiche 12"), (None, None))
 
     def test_format(self):
         self.assertEqual(plan_km.format_km(5.3), "5,3")
-        self.assertEqual(plan_km.format_km(5.504), "5,504")
+        self.assertEqual(plan_km.format_km(1.234), "1,234")
 
 
 class KmLineTest(unittest.TestCase):

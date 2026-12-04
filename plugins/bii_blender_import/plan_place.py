@@ -33,7 +33,6 @@ from mathutils import Matrix, Vector
 
 from . import import_plan, plan_georef, plan_gpu, plan_km
 
-UMGEBUNG_MARKER = "railway_chainage"  # set by BII Umgebung on everything it builds
 KM_LINE_PREFIX = "KM-Linie "
 TICKS_PREFIX = "KM-Marken"
 TRACKS_COLLECTION_PREFIX = "Gleise "
@@ -67,8 +66,8 @@ class KmPoint(bpy.types.PropertyGroup):
     y: FloatProperty(name="Sheet Y", subtype='DISTANCE', precision=5)
     km_text: StringProperty(
         name="km", update=_km_edited,
-        description="Kilometrierung at this point as printed on the plan: 5,3 or 5,504 or "
-        "13,4+23,05. A landmark label like 5240/5,504/1616 also works. Empty: the point "
+        description="Kilometrierung at this point as printed on the plan: 5,3 or 1,234 or "
+        "13,4+23,05. A landmark label like 9999/1,234/0001 also works. Empty: the point "
         "only lies on the track")
     km_guessed: BoolProperty(
         name="km Guessed", update=_redraw,
@@ -96,7 +95,7 @@ class PlanPlaceSettings(bpy.types.PropertyGroup):
     strecke: StringProperty(
         name="Strecke", update=_redraw,
         description="Number of the Strecke (VzG), as in the plan header or in landmark labels "
-        "like 5240/5,504. Empty: the only Strecke with a Kilometrierung line in the scene")
+        "like 9999/1,234. Empty: the only Strecke with a Kilometrierung line in the scene")
     km_points: CollectionProperty(type=KmPoint)
     km_point_index: IntProperty()
     cross_reference: EnumProperty(
@@ -157,7 +156,7 @@ def curve_polylines(obj):
 
 
 def strecke_of_label(label):
-    """Strecke number at the start of an Umgebung route label ("5240  Augsburg")."""
+    """Strecke number at the start of an Umgebung route label ("9999  Musterstadt")."""
     parts = label.split()
     return parts[0] if parts else ""
 

@@ -299,7 +299,7 @@ def save_blend_file(path: str) -> None:
 
 
 def convert_las_to_fbx(las_file: str, output_dir: str):
-    print(f"\n--- Starting Automation ---")
+    print("\n--- Starting Automation ---")
     print(f"Input LAS: {las_file}")
 
     with timer("Import & convert point cloud to mesh via geo node"):

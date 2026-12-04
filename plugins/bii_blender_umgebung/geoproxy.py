@@ -1,10 +1,8 @@
 """Lokaler Zugang zur Geo-Box für den Browser (Overpass Turbo).
 
-Die Geo-Box verlangt für jede Seite einen Keycloak-Token. Ein Browser hat ihn
-nicht - Overpass Turbo unter ``https://geo.simbox.site/turbo/`` antwortet daher
-mit „Unauthorized“. Dieser kleine Server läuft für die Dauer der Blender-Sitzung
-auf ``127.0.0.1`` und reicht Turbo, die Overpass-Abfragen und die Kartenkacheln
-mit dem Service-Konto aus dem Panel „Datenquelle“ an die Geo-Box weiter.
+Ein Browser hat keinen Token für die Geo-Box. Dieser kleine Server läuft für die
+Dauer der Blender-Sitzung auf ``127.0.0.1`` und reicht Turbo, die Overpass-Abfragen
+und die Kartenkacheln mit dem Zugang aus dem Panel „Datenquelle“ an die Geo-Box weiter.
 
 Er ist nur lokal erreichbar. Anfragen anderer Webseiten (fremder ``Origin`` oder
 ``Sec-Fetch-Site: cross-site``) und fremde ``Host``-Köpfe werden abgewiesen, damit

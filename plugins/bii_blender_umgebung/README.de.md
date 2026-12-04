@@ -312,10 +312,10 @@ jede Kartenkachel einzeln als Bildausschnitt ab, vier gleichzeitig.
   das Kartenbild (`quelle`) und in die Szene (`kartenquelle`).
 
 **Zugang zur Geo-Box:** Alle Dienste der Geo-Box verlangen eine Anmeldung; anonyme
-Abrufe beantwortet sie mit `401`. Das Addon nutzt dafür ein **Service-Konto** (Keycloak,
-Realm `simbox`, Client-Credentials) – nicht den persönlichen Login. Client-ID ist
-`simbox-geo-dev`; das Client-Secret gibt der Betreiber separat heraus (nicht per Mail
-oder Chat im Klartext, nie ins Repository). Eingetragen wird es im Panel
+Abrufe beantwortet sie mit `401`. Das Addon nutzt dafür ein **Service-Konto**
+(Client-Credentials) – nicht den persönlichen Login. Die Client-ID ist voreingestellt;
+das Client-Secret gibt der Betreiber separat heraus (nicht per Mail oder Chat im
+Klartext, nie ins Repository). Eingetragen wird es im Panel
 **Datenquelle** ganz oben im Reiter *Umgebung* oder per `.env`-Datei (Feld
 „Zugangsdatei“); **Verbindung testen** meldet sich an und fragt jeden Dienst einmal ab.
 Das Secret steht damit in den Blender-Einstellungen, nicht in der .blend-Datei.

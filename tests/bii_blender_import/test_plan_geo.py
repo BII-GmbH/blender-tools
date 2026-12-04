@@ -18,9 +18,9 @@ import plan_geo  # noqa: E402
 # zone 3. ETRS89 counts as WGS84 (towgs84=0,0,0).
 REFERENCES = [
     # crs, easting, northing, utm_zone, lat, lon
-    ('DB_REF', 3588400, 5520000, 32, 49.810029344, 10.227131898),
+    ('DB_REF', 3600400, 5500000, 32, 49.628378792, 10.388663711),
     ('DHDN', 4590250, 5820000, 32, 52.505684017, 13.327636628),
-    ('ETRS89', 32588400, 5520000, 32, 49.825915493, 10.229064788),
+    ('ETRS89', 32600400, 5500000, 32, 49.644190455, 10.390707587),
     ('ETRS89', 390000, 5820000, 33, 52.518995313, 13.378811770),
 ]
 
@@ -48,7 +48,7 @@ class GridToWgs84Test(unittest.TestCase):
 
     def test_rejects_rechtswert_without_zone(self):
         with self.assertRaises(ValueError):
-            plan_geo.grid_to_wgs84('DB_REF', 588400, 5520000)
+            plan_geo.grid_to_wgs84('DB_REF', 600400, 5500000)
 
 
 class SceneProjectionTest(unittest.TestCase):
@@ -73,7 +73,7 @@ def _grid_points(fit, sheet_points):
 SHEET = [(0.1, 0.1), (0.5, 0.1), (0.5, 0.4), (0.1, 0.4)]
 # 1:1000, turned by 2 degrees, at a Gauss-Krüger position.
 TRUE_FIT = (1000 * math.cos(math.radians(2)), 1000 * math.sin(math.radians(2)),
-            3588000.0, 5520000.0)
+            3600000.0, 5500000.0)
 
 
 class FitTest(unittest.TestCase):
@@ -153,18 +153,18 @@ class FixesScaleAndRotationTest(unittest.TestCase):
 class RoundToGridTest(unittest.TestCase):
 
     def test_finer_grid_than_the_read_values_suggest(self):
-        # Crosses read at 3588000 and 3589000 suggest 1000 m; a prediction of
-        # 3588300.4 lies on the 100 m grid, not on the 1000 m one.
-        self.assertEqual(plan_geo.round_to_grid(3588300.4, 1000), 3588300)
+        # Crosses read at 3600000 and 3601000 suggest 1000 m; a prediction of
+        # 3600300.4 lies on the 100 m grid, not on the 1000 m one.
+        self.assertEqual(plan_geo.round_to_grid(3600300.4, 1000), 3600300)
 
     def test_coarse_grid_when_near(self):
-        self.assertEqual(plan_geo.round_to_grid(3588997.0, 1000), 3589000)
+        self.assertEqual(plan_geo.round_to_grid(3600997.0, 1000), 3601000)
 
     def test_off_every_grid_rounds_to_meters(self):
-        self.assertEqual(plan_geo.round_to_grid(3588333.4, 1000), 3588333)
+        self.assertEqual(plan_geo.round_to_grid(3600333.4, 1000), 3600333)
 
     def test_no_spacing(self):
-        self.assertEqual(plan_geo.round_to_grid(3588300.4, 0), 3588300)
+        self.assertEqual(plan_geo.round_to_grid(3600300.4, 0), 3600300)
 
 
 class CheckAxesTest(unittest.TestCase):
@@ -180,7 +180,7 @@ class CheckAxesTest(unittest.TestCase):
     def test_value_off_by_grid_steps(self):
         grid = _grid_points(TRUE_FIT, SHEET)
         # Hochwerte read with twice the spacing: their Maßstab is 1:2000.
-        grid = [(e, 5520000 + 2 * (n - 5520000)) for e, n in grid]
+        grid = [(e, 5500000 + 2 * (n - 5500000)) for e, n in grid]
         warnings = plan_geo.check_axes(SHEET, grid)
         self.assertTrue(any("do not fit together" in w for w in warnings), warnings)
 
@@ -191,21 +191,21 @@ class CheckAxesTest(unittest.TestCase):
 class CheckCoordinatesTest(unittest.TestCase):
 
     def test_gauss_krueger_zone(self):
-        info, warnings = plan_geo.check_coordinates('DB_REF', [(3588400, 5520000)], 32)
+        info, warnings = plan_geo.check_coordinates('DB_REF', [(3600400, 5500000)], 32)
         self.assertEqual(warnings, [])
         self.assertIn("zone 3", info)
 
     def test_six_digit_easting_in_gauss_krueger(self):
-        _, warnings = plan_geo.check_coordinates('DHDN', [(582450, 5520000)], 32)
+        _, warnings = plan_geo.check_coordinates('DHDN', [(594450, 5500000)], 32)
         self.assertTrue(any("UTM easting" in w for w in warnings), warnings)
 
     def test_swapped(self):
-        _, warnings = plan_geo.check_coordinates('DHDN', [(5520000, 3588400)], 32)
+        _, warnings = plan_geo.check_coordinates('DHDN', [(5500000, 3600400)], 32)
         self.assertTrue(any("swapped" in w for w in warnings), warnings)
 
     def test_mixed_zones(self):
         _, warnings = plan_geo.check_coordinates(
-            'DHDN', [(3588400, 5520000), (4410000, 5520000)], 32)
+            'DHDN', [(3600400, 5500000), (4410000, 5500000)], 32)
         self.assertTrue(any("different zones" in w for w in warnings), warnings)
 
     def test_utm_six_digits_uses_zone_setting(self):
@@ -214,7 +214,7 @@ class CheckCoordinatesTest(unittest.TestCase):
         self.assertIn("UTM zone 33", info)
 
     def test_hochwert_not_read_is_not_checked(self):
-        info, warnings = plan_geo.check_coordinates('DB_REF', [(3588400, None)], 32)
+        info, warnings = plan_geo.check_coordinates('DB_REF', [(3600400, None)], 32)
         self.assertEqual(warnings, [])
         self.assertIn("zone 3", info)
 

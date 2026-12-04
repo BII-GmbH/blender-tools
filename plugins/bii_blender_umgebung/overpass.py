@@ -120,8 +120,8 @@ def _request(endpoint, query, timeout, progress=None):
                 if not refreshed:
                     refreshed = renew = True        # Token abgelaufen: einmal neu holen
                     continue
-                raise AuthError("Geo-Box lehnt den Token ab (HTTP 401) - das Service-Konto "
-                                "braucht Zugriff auf simbox-geo")
+                raise AuthError("Geo-Box lehnt den Token ab (HTTP 401) - Client braucht "
+                                "Zugriff auf die Geo-Box")
             if geo and exc.code in (429, 503) and attempt < 3:
                 wait = simbox.retry_after(exc.headers)
                 if progress:

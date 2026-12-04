@@ -1,8 +1,7 @@
-"""dProB's FBX import and rig math, ported to numpy.
+"""Equipment hierarchy and rig math of a dProB FBX import, in numpy.
 
-dProB (Unity) builds an equipment's hierarchy from an FBX file in
-`FbxLoadedAsset.GetHierarchy` and `ModelHierarchy.From` (BII.Common.Equipment). This module repeats
-those steps on the FBX that Blender wrote, so the poses and scale/shear matrices in the exported
+dProB (Unity) builds an equipment's hierarchy from the FBX file. This module computes the same
+hierarchy from the FBX that Blender wrote, so the poses and scale/shear matrices in the exported
 .dequip are the ones dProB would compute itself when the FBX were imported in its configurator.
 
 Conventions (as in dProB):
@@ -123,7 +122,7 @@ def common_global_transform(settings):
     front, front_sign = int(get("FrontAxis", 2)), -int(get("FrontAxisSign", 1))  # dProB negates it
     coord, coord_sign = int(get("CoordAxis", 0)), int(get("CoordAxisSign", 1))
     unit = float(get("UnitScaleFactor", 1.0))
-    default_scale = 100.0 / unit  # "For some reason, (Blender) models are always scaled x100"
+    default_scale = 100.0 / unit  # dProB scales FBX models by 100
     e = np.eye(3)
     m = np.eye(4)
     m[:3, 0] = e[coord] * coord_sign
@@ -174,7 +173,7 @@ def read_models(root):
 
 
 class Element:
-    """One equipment hierarchy element, as ModelHierarchy.From makes it from an FBX model."""
+    """One equipment hierarchy element, as dProB makes it from an FBX model."""
 
     def __init__(self, model, global_transform, parent):
         self.model = model
@@ -210,7 +209,7 @@ class Element:
 
 
 def hierarchy(root_node):
-    """Root elements dProB makes from a parsed FBX file (FbxLoadedAsset.GetHierarchy)."""
+    """Root elements dProB makes from a parsed FBX file."""
     settings = fbx_binary.properties70(root_node.first("GlobalSettings"))
     common = common_global_transform(settings)
     models = read_models(root_node)

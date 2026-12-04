@@ -281,69 +281,6 @@ def build_route(context, props, route_label, points, marks, fit, suffix="", tota
 #  Geländemodell und Zuschnitt auf den Bahnkorridor
 # =====================================================================
 
-def create_terrain_segments(context, name, verts, faces, coords, collection,
-                            height_offset=0.0, segment_length=0.0, radius=100.0):
-    """Legt das Gelände in Abschnitten entlang der Strecke an.
-
-    Jeder Abschnitt wird ein eigenes Objekt mit eigenen UV-Koordinaten und kann
-    dadurch eine eigene, entsprechend höher aufgelöste Kartentextur tragen.
-    Die Zuordnung erfolgt über die Station der Flächenmitte, sodass die
-    Abschnitte lückenlos aneinandergrenzen.
-    """
-    if not faces:
-        return []
-    stations = [c[0] for c in coords] if coords else [0.0] * len(verts)
-    total = max(stations) if stations else 0.0
-    if segment_length and segment_length > 0.0 and total > segment_length:
-        count = max(1, int(math.ceil(total / segment_length)))
-    else:
-        count = 1
-    span = total / count if count else total
-
-    buckets = {}
-    for face in faces:
-        middle = sum(stations[i] for i in face) / len(face)
-        index = min(count - 1, max(0, int(middle / span))) if span else 0
-        buckets.setdefault(index, []).append(face)
-
-    objects = []
-    for index in sorted(buckets):
-        part_faces = buckets[index]
-        used = {}
-        part_verts, part_coords = [], []
-        remapped = []
-        for face in part_faces:
-            new_face = []
-            for vertex in face:
-                if vertex not in used:
-                    used[vertex] = len(part_verts)
-                    x, y, z = verts[vertex]
-                    part_verts.append((x, y, z - height_offset))
-                    part_coords.append(coords[vertex] if coords else (0.0, 0.0))
-                new_face.append(used[vertex])
-            remapped.append(tuple(new_face))
-
-        part_name = name if count == 1 else "%s %02d" % (name, index + 1)
-        mesh = bpy.data.meshes.new(part_name)
-        mesh.from_pydata(part_verts, [], remapped)
-        mesh.update()
-        obj = bpy.data.objects.new(unique_name(part_name), mesh)
-        obj[MARKER] = True
-        obj["height_offset"] = height_offset
-        start = index * span
-        obj["corridor_station_start"] = round(start, 2)
-        obj["corridor_station_end"] = round(min(total, start + span), 2)
-        collection.objects.link(obj)
-        try:
-            mesh.shade_smooth()
-        except AttributeError:
-            pass
-        if coords:
-            apply_corridor_uv(obj, part_coords, radius, span, station_offset=start)
-        objects.append(obj)
-    return objects
-
-
 def mesh_from_arrays(name, verts, quads, collection, uvs=None, uv_name="UVMap"):
     """Mesh-Objekt direkt aus numpy-Arrays (Vertices N x 3, Vierecke F x 4, UV je Vertex).
 
@@ -373,22 +310,6 @@ def mesh_from_arrays(name, verts, quads, collection, uvs=None, uv_name="UVMap"):
     obj = bpy.data.objects.new(unique_name(name), mesh)
     obj[MARKER] = True
     collection.objects.link(obj)
-    return obj
-
-
-def create_terrain(context, name, verts, faces, collection, height_offset=0.0):
-    """Legt das Geländemodell als Mesh an."""
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata([(x, y, z - height_offset) for x, y, z in verts], [], faces)
-    mesh.update()
-    obj = bpy.data.objects.new(unique_name(name), mesh)
-    obj[MARKER] = True
-    obj["height_offset"] = height_offset
-    collection.objects.link(obj)
-    try:
-        mesh.shade_smooth()
-    except AttributeError:
-        pass
     return obj
 
 
@@ -817,14 +738,6 @@ def add_shrinkwrap(obj, target, offset=0.0, name="Auf Gelände"):
     return modifier
 
 
-def remove_shrinkwrap(obj, name="Auf Gelände"):
-    modifier = obj.modifiers.get(name)
-    if modifier is not None:
-        obj.modifiers.remove(modifier)
-        return True
-    return False
-
-
 def _material(name, color, roughness=0.6, metallic=0.0):
     material = bpy.data.materials.get(name)
     if material is None:
@@ -838,21 +751,6 @@ def _material(name, color, roughness=0.6, metallic=0.0):
         if "Metallic" in bsdf.inputs:
             bsdf.inputs["Metallic"].default_value = metallic
     return material
-
-
-def _mesh_object(name, verts, faces, collection, material=None):
-    if not verts or not faces:
-        return None
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata(verts, [], faces)
-    mesh.validate()
-    mesh.update()
-    obj = bpy.data.objects.new(unique_name(name), mesh)
-    obj[MARKER] = True
-    if material:
-        mesh.materials.append(material)
-    collection.objects.link(obj)
-    return obj
 
 
 def switch_collection(parent):
@@ -1033,69 +931,6 @@ def build_track_splines(context, props, label, tracks, sampler=None, terrain=Non
             "weichen": len(switches), "laenge_km": total_length / 1000.0, "punkte": points_total}
 
 
-def area_latlon_grid(utm_bounds, zone, resolution, max_edge):
-    """Gitter geografischer Koordinaten über ein UTM-Rechteck (für die Flächentextur)."""
-    import numpy as np
-    from . import dgm as dgm_mod
-
-    east0, north0, east1, north1 = utm_bounds
-    width = min(int(max_edge), max(16, int(math.ceil((east1 - east0) / resolution))))
-    height = min(int(max_edge), max(16, int(math.ceil((north1 - north0) / resolution))))
-    step = (east1 - east0) / width
-
-    east = east0 + (np.arange(width) + 0.5) * (east1 - east0) / width
-    north = north0 + (np.arange(height) + 0.5) * (north1 - north0) / height
-    grid_e, grid_n = np.meshgrid(east, north)
-
-    # Umkehrung der UTM-Abbildung, vektorisiert (Krüger-Reihen)
-    a, f = 6378137.0, 1.0 / 298.257222101
-    n_par = f / (2.0 - f)
-    k0, e0 = 0.9996, 500000.0
-    lon0 = math.radians(zone * 6 - 183)
-    big_a = a / (1.0 + n_par) * (1.0 + n_par ** 2 / 4.0 + n_par ** 4 / 64.0)
-    beta = (n_par / 2.0 - 2.0 * n_par ** 2 / 3.0 + 37.0 * n_par ** 3 / 96.0,
-            n_par ** 2 / 48.0 + n_par ** 3 / 15.0,
-            17.0 * n_par ** 3 / 480.0)
-    delta = (2.0 * n_par - 2.0 * n_par ** 2 / 3.0 - 2.0 * n_par ** 3,
-             7.0 * n_par ** 2 / 3.0 - 8.0 * n_par ** 3 / 5.0,
-             56.0 * n_par ** 3 / 15.0)
-    xi = grid_n / (k0 * big_a)
-    eta = (grid_e - e0) / (k0 * big_a)
-    xi_ = xi - sum(beta[j] * np.sin(2 * (j + 1) * xi) * np.cosh(2 * (j + 1) * eta)
-                   for j in range(3))
-    eta_ = eta - sum(beta[j] * np.cos(2 * (j + 1) * xi) * np.sinh(2 * (j + 1) * eta)
-                     for j in range(3))
-    chi = np.arcsin(np.clip(np.sin(xi_) / np.cosh(eta_), -1.0, 1.0))
-    lat = chi + sum(delta[j] * np.sin(2 * (j + 1) * chi) for j in range(3))
-    lon = lon0 + np.arctan(np.sinh(eta_) / np.cos(xi_))
-    return np.degrees(lat), np.degrees(lon), width, height, step
-
-
-def create_area_terrain(context, name, verts, faces, uvs, collection, height_offset=0.0):
-    """Legt ein flächiges Geländemodell mit planaren UV-Koordinaten an."""
-    import numpy as np
-    mesh = bpy.data.meshes.new(name)
-    mesh.from_pydata([(x, y, z - height_offset) for x, y, z in verts], [], faces)
-    mesh.update()
-    obj = bpy.data.objects.new(unique_name(name), mesh)
-    obj[MARKER] = True
-    obj["height_offset"] = height_offset
-    collection.objects.link(obj)
-    try:
-        mesh.shade_smooth()
-    except AttributeError:
-        pass
-
-    layer = mesh.uv_layers.new(name="Gebiet")
-    mesh.uv_layers.active = layer
-    loop_verts = np.empty(len(mesh.loops), dtype=np.int32)
-    mesh.loops.foreach_get("vertex_index", loop_verts)
-    uv_array = np.asarray(uvs, dtype=np.float32)
-    layer.data.foreach_set("uv", uv_array[loop_verts].reshape(-1))
-    mesh.update()
-    return obj
-
-
 # =====================================================================
 #  Gebäude
 # =====================================================================
@@ -1167,10 +1002,9 @@ def create_buildings(context, name, gebaeude, collection, samplers=(), skirt=1.0
 def local_latlon_grid(local_bounds, projection, resolution, max_edge):
     """Gitter geografischer Koordinaten über ein achsparalleles Szenenrechteck.
 
-    Gegenstück zu :func:`area_latlon_grid`, aber für ein Gelände, das entlang der
-    Szenenachsen aufgebaut ist. Die Umkehrung der Transverse-Mercator-Abbildung
-    ist dieselbe wie in :meth:`projection.TransverseMercator.to_geographic`, nur
-    vektorisiert.
+    Für ein Gelände, das entlang der Szenenachsen aufgebaut ist. Die Umkehrung
+    der Transverse-Mercator-Abbildung ist dieselbe wie in
+    :meth:`projection.TransverseMercator.to_geographic`, nur vektorisiert.
     """
     import numpy as np
 

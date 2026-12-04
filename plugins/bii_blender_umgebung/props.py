@@ -588,7 +588,7 @@ def draw_data_source(layout, prefs):
     if not simbox.has_credentials():
         uitext.label(layout, "Client-Secret fehlt - bis dahin öffentliche Dienste", icon='ERROR')
     if "@" in prefs.simbox_client_id:
-        uitext.label(layout, "Client-ID ist eine E-Mail - Service-Konto nutzen (simbox-geo-dev)",
+        uitext.label(layout, "Client-ID ist eine E-Mail - Client-ID des Service-Kontos eintragen",
                      icon='ERROR')
 
     layout.operator("railway_chainage.simbox_test", icon='CHECKMARK')
@@ -622,15 +622,15 @@ class RC_AddonPreferences(bpy.types.AddonPreferences):
         name="Anmeldung",
         default="https://auth.bii-gmbh.com/realms/simbox/protocol/openid-connect/token",
         update=_zugang_setzen,
-        description="Token-Adresse des Keycloak-Realms simbox")
+        description="Adresse, die den Zugangs-Token ausgibt")
     simbox_client_id: StringProperty(
         name="Client-ID", default="simbox-geo-dev", update=_zugang_setzen,
-        description="Client-ID des Service-Kontos der Geo-Box (Keycloak, Realm simbox) - "
-                    "nicht der persönliche Benutzername. Für das Plugin: simbox-geo-dev")
+        description="Client-ID des Service-Kontos der Geo-Box - nicht der persönliche "
+                    "Benutzername")
     simbox_env_file: StringProperty(
         name="Zugangsdatei (.env)", default="", subtype='FILE_PATH', update=_zugang_setzen,
         description="Datei mit SIMBOX_GEO_CLIENT_SECRET (optional auch SIMBOX_GEO_CLIENT_ID, "
-                    "SIMBOX_GEO_URL, SIMBOX_GEO_TOKEN_URL), z. B. die .env.local der simbox. "
+                    "SIMBOX_GEO_URL, SIMBOX_GEO_TOKEN_URL). "
                     "Leer = .env im Ordner des Addons, falls vorhanden. Werte aus der Datei "
                     "haben Vorrang vor den Feldern")
     simbox_client_secret: StringProperty(

@@ -173,7 +173,7 @@ class PlanApiTest(unittest.TestCase):
         self.assertIn((90, 0, 110), px)  # red on blue: the plans match
 
     def test_check_against_tracks(self):
-        coll = bpy.data.collections.new("Gleise 5102")
+        coll = bpy.data.collections.new("Gleise 9998")
         bpy.context.scene.collection.children.link(coll)
         curve = bpy.data.curves.new("Gleis", 'CURVE')
         spline = curve.splines.new('POLY')

@@ -30,7 +30,6 @@ def set_ifc_class_for_bulk(self, context, material):
         import bonsai
         from bonsai.bim.ifc import IfcStore
         import bonsai.tool as tool
-        from bonsai.bim.module.pset.data import Data as PsetData
         # Get the active IFC file
         ifc_file = IfcStore.get_file()
         if not ifc_file:

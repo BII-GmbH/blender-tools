@@ -4,7 +4,6 @@ Needs numpy, Pillow and pypdfium2, so it runs in Blender's Python with the
 extension's wheels, see run_in_blender.py. Skipped without them.
 """
 
-import math
 import os
 import sys
 import tempfile

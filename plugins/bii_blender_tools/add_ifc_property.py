@@ -1,5 +1,4 @@
 import bpy
-import bmesh
 
 # Global counter for group naming
 group_counter = 0
@@ -7,10 +6,8 @@ group_counter = 0
 def set_ifc_property(self, context, property_name):
     try:
         import ifcopenshell
-        import bonsai
+        import bonsai  # noqa: F401  (needs Bonsai; it also loads ifcopenshell.api)
         from bonsai.bim.ifc import IfcStore
-        import bonsai.tool as tool
-        from bonsai.bim.module.pset.data import Data as PsetData
         global group_counter  # Reference the global counter
         
         # Increment the group counter

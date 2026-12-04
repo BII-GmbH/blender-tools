@@ -19,7 +19,7 @@ import os
 import blf
 import bpy
 import gpu
-from bpy.props import BoolProperty, EnumProperty, IntProperty
+from bpy.props import BoolProperty, EnumProperty
 from bpy_extras import view3d_utils
 from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix, Vector
@@ -1280,13 +1280,13 @@ CRS_HELP = (
     ('INFO', "Look on the plan for Lagesystem, Lagebezug or Koordinatensystem. "
              "Heights (Höhensystem) do not matter for the placement."),
     ('DOT', "DB_REF: plans of DB Netz, also written DB_REF2003, DB_REF2016 or "
-            "DB-Referenzsystem. 7-digit Rechtswert, like 3588400."),
+            "DB-Referenzsystem. 7-digit Rechtswert, like 3600400."),
     ('DOT', "DHDN: Gauß-Krüger of the Landesvermessung before ETRS89, also GK, "
             "DHDN 90, Bessel or Potsdam datum. 7-digit Rechtswert."),
     ('DOT', "ETRS89 / UTM: today's Landesvermessung, also UTM or EPSG:25832 / "
             "25833. Easting with 8 digits (32xxxxxx) or 6 digits."),
     ('ERROR', "Count the digits on the plan, do not add any: a 6-digit label like "
-              "582450 is a UTM easting, not a Gauß-Krüger Rechtswert without its 3. "
+              "594450 is a UTM easting, not a Gauß-Krüger Rechtswert without its 3. "
               "Read as Gauß-Krüger, the plan lands about 100 to 150 m off east-west "
               "and 2 km north-south. With only Rechtswerte read, the north-south part "
               "hides in the guesses."),

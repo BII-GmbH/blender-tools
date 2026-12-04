@@ -1,22 +1,10 @@
-"""Zugang zur eigenen Geo-Box (geo.simbox.site): Anmeldung und Luftbilder.
-
-Alle Dienste der Geo-Box verlangen einen Keycloak-Token (Realm ``simbox``,
-Client-Credentials eines Service-Kontos ``simbox-geo-<werkzeug>``). Ein Token
-lebt nur wenige Minuten; er wird zwischengespeichert und rechtzeitig erneuert.
-
-Luftbilder: ``GET /osm/imagery`` ist WMS-GetMap-artig. Das Addon fragt jede
-Web-Mercator-Kachel als eigenes Bild in EPSG:3857 ab - so fügen sich die
-Luftbilder in denselben Kachelweg ein wie alle anderen Kartenquellen.
-
-Quellenangaben sind Pflicht: Die Antwort nennt im Kopf ``X-Imagery-Sources``
-die beteiligten Datensätze, ``/osm/meta/extent`` deren Namensnennung und Lizenz.
+"""Zugang zur eigenen Geo-Box: Token holen, Luftbildkacheln samt Quellenangaben laden.
 
 Das Modul kommt ohne bpy aus. Zugangsdaten setzt das Addon im Hauptthread
 über :func:`configure`; die Abruf-Threads lesen sie nur.
 """
 
 import json
-import math
 import os
 import threading
 import time
@@ -53,8 +41,7 @@ def _version():
         return "?"
 
 
-# Kennung aller Abrufe an die Geo-Box. Sie steht im Zugriffsprotokoll der Geo-Box
-# (Feld request.headers.User-Agent) und weist die Anfragen dem Blender-Addon zu.
+# Kennung aller Abrufe an die Geo-Box
 USER_AGENT = "Umgebung-Blender/%s (Blender add-on; simbox Geo-Box)" % _version()
 ORIGIN_SHIFT = 20037508.342789244
 
@@ -80,7 +67,7 @@ _env = {"path": "", "values": {}, "error": ""}
 
 
 def read_env_file(path):
-    """Liest ``KEY=VALUE``-Zeilen (Format wie ``.env.local`` der simbox) - nur ENV_KEYS."""
+    """Liest ``KEY=VALUE``-Zeilen - nur ENV_KEYS."""
     values = {}
     with open(path, encoding="utf-8-sig") as handle:
         for line in handle:
@@ -280,13 +267,6 @@ def is_geo_url(url):
         return False
 
 
-def auth_headers(url):
-    """Authorization-Kopf für Adressen der Geo-Box, sonst leer."""
-    if not is_geo_url(url):
-        return {}
-    return {"Authorization": "Bearer " + token()}
-
-
 def _open(url, accept, data=None, content_type=None, timeout=60):
     """Anfrage mit Token; ein abgelaufener Token wird einmal erneuert."""
     for attempt in range(2):
@@ -325,7 +305,7 @@ def request(url, accept="*/*", data=None, content_type=None, timeout=60, what="G
                 continue
             if exc.code == 401:
                 raise SimboxError("%s lehnt den Token ab (Client-ID „%s“) - Client braucht "
-                                  "die Audience „simbox-geo“" % (what, client_id()))
+                                  "Zugriff auf die Geo-Box" % (what, client_id()))
             raise SimboxError("%s antwortet mit HTTP %s" % (what, exc.code))
         except (urllib.error.URLError, OSError) as exc:
             if attempt < 2:
@@ -400,8 +380,8 @@ def fetch_imagery_tile(zoom, x, y, path, size=256):
             if exc.code == 400:
                 raise SimboxError("Geo-Box lehnt den Luftbild-Ausschnitt ab (HTTP 400, Zoom %d)" % zoom)
             if exc.code == 401:
-                raise SimboxError("Geo-Box lehnt den Token ab - Client braucht die Audience "
-                                  "„simbox-geo“")
+                raise SimboxError("Geo-Box lehnt den Token ab - Client braucht Zugriff "
+                                  "auf die Geo-Box")
             raise SimboxError("Geo-Box antwortet mit HTTP %s" % exc.code)
         except (urllib.error.URLError, OSError) as exc:
             if attempt < 2:
@@ -484,6 +464,3 @@ def attribution(source_ids):
     return "Luftbilder: " + "; ".join(parts)
 
 
-def tile_width_m(lat, zoom):
-    """Kantenlänge einer Kachel in Metern - zur Plausibilitätsprüfung."""
-    return 2.0 * math.pi * 6378137.0 * math.cos(math.radians(lat)) / (2 ** zoom)

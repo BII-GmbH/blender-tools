@@ -83,7 +83,7 @@ class DraftTest(unittest.TestCase):
         self.assertAlmostEqual(lamps[0], 1.0, places=6)
         self.assertAlmostEqual(lamps[1], 0.0, places=6)
         # along a track drawn towards -x, the symbol's way wins over the drawing direction
-        coll = bpy.data.collections.new("Gleise 5102")
+        coll = bpy.data.collections.new("Gleise 9998")
         bpy.context.scene.collection.children.link(coll)
         curve = bpy.data.curves.new("Gleis", 'CURVE')
         spline = curve.splines.new('POLY')
