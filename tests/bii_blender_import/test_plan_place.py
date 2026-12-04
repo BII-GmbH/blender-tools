@@ -127,7 +127,7 @@ class PlanPlaceTest(unittest.TestCase):
         pos, _ = line.position(5.3)
         self.assertLess((Vector((*pos, 0)) - km_point(5.3)).length, 0.05)
         self.assertEqual(plan_place.scene_strecken(bpy.context.scene), ["9999"])
-        self.assertEqual(plan_place.km_line_objects(bpy.context.scene, "5241"), [])
+        self.assertEqual(plan_place.km_line_objects(bpy.context.scene, "9996"), [])
 
     def test_align_by_km(self):
         plan = self.import_plan()

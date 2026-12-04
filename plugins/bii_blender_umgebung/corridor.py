@@ -92,19 +92,6 @@ def grid_points(corridor_utm, spacing):
     return wanted
 
 
-def tiles_for(wanted, model):
-    """Kacheln, die für die Gitterpunkte gebraucht werden.
-
-    Punkte genau auf einer Kachelgrenze holen ihren Wert aus der angrenzenden
-    Kachel (siehe ``HeightModel._tile_height``) - die muss deshalb mitgeladen
-    werden.
-    """
-    rand = dgm.TILE_EDGE
-    return sorted({model.tile_key(e + de, n + dn)
-                   for e, n in wanted.values()
-                   for de, dn in ((0.0, 0.0), (0.0, -rand), (-rand, 0.0), (-rand, -rand))})
-
-
 # ------------------------------------------------- Gebiet als Fläche
 
 def area_bounds_local(bbox, projection, spacing=0.0):
@@ -146,7 +133,12 @@ MAX_CHUNK_CELLS = 1000
 
 
 def tile_keys(east, north, model):
-    """Wie :func:`tiles_for`, aber für numpy-Arrays von Gitterpunkten."""
+    """Kacheln, die für die Gitterpunkte (numpy-Arrays) gebraucht werden.
+
+    Punkte genau auf einer Kachelgrenze holen ihren Wert aus der angrenzenden
+    Kachel (siehe ``HeightModel._tile_height``) - die muss deshalb mitgeladen
+    werden.
+    """
     rand = dgm.TILE_EDGE
     size = model.tile_size
     codes = set()
