@@ -24,8 +24,6 @@ class BiiFunctionsPanel(bpy.types.Panel):
 
         layout.label(text="Clean and reduce Model")
 
-        # layout.operator("object.upgrade_ifc_operator")
-
         layout.prop(context.window_manager, "decimate_ratio", text="Decimate Ratio")
         layout.operator("object.clean_reduce_ifc_operator")
         layout.label(text="Progress:")

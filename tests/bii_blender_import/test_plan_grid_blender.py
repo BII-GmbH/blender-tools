@@ -4,7 +4,6 @@ place_from_grid, and importing a turned scan.
 Runs only in Blender, see run_in_blender.py. Skipped elsewhere.
 """
 
-import math
 import os
 import sys
 import tempfile
@@ -23,7 +22,7 @@ from bii_blender_import import plan_api  # noqa: E402
 sys.path.insert(0, os.path.dirname(__file__))
 from test_plan_grid import DPI, sheet  # noqa: E402
 
-E0, N0 = 3589000, 5546000      # values of the lattice node (0, 0)
+E0, N0 = 3601000, 5526000      # values of the lattice node (0, 0)
 
 
 def setUpModule():
@@ -124,7 +123,7 @@ class GridBlenderTest(unittest.TestCase):
         if images:
             box = images[0]["boxes"][0]
             with self.assertRaises(ValueError):          # one number cannot place the plan
-                plan_api.place_from_grid(plan, [(box, 3589000)])
+                plan_api.place_from_grid(plan, [(box, 3601000)])
 
     def test_turned_import_keeps_source_pixels(self):
         turned = os.path.join(self._dir.name, "Turned.png")

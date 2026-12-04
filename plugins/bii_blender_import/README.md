@@ -91,7 +91,7 @@ The plan's colors stay exactly as in the file. In Material Preview and Rendered 
 
 ### Check Placement
 
-Check Placement (for a flat plan) compares the plan's drawing with the flat plans it overlaps and with the BII Umgebung track axes, and reports how far it should move to match each of them best, for example "5102CR0P: off by 3.2 m (move -3.0, +1.1 m)". Use it after placing a plan in a project that already has plans or tracks.
+Check Placement (for a flat plan) compares the plan's drawing with the flat plans it overlaps and with the BII Umgebung track axes, and reports how far it should move to match each of them best, for example "9998XX01: off by 3.2 m (move -3.0, +1.1 m)". Use it after placing a plan in a project that already has plans or tracks.
 
 - It is reliable when both show the same drawing, such as overlapping copies or neighbour sheets, or a plan's tracks against the track axes. Between different kinds of drawing (a scanned Lageplan against a Signallageplan) it often finds no clear match and says so: then compare by eye, with the plan's Opacity lowered.
 - Along a straight track the match does not fix the position along it; the report then names the direction ("along 34° not fixed").
@@ -111,7 +111,7 @@ Whether the receiving program uses the image's transparency depends on its FBX i
 
 For Lagepläne with grid crosses (Gitterkreuze) and their coordinates on the sheet frame:
 
-1. Choose the coordinate system, see the table below. The Gauß-Krüger zone comes from the first digit of the Rechtswert (3588400: zone 3). Under the list, the panel shows the zone and warns about values that do not fit the system (8 digits for Gauß-Krüger, 7 for UTM, swapped values, different zones).
+1. Choose the coordinate system, see the table below. The Gauß-Krüger zone comes from the first digit of the Rechtswert (3600400: zone 3). Under the list, the panel shows the zone and warns about values that do not fit the system (8 digits for Gauß-Krüger, 7 for UTM, swapped values, different zones).
 2. Click + and then a grid cross in the viewport. Shift-click + to add several crosses, until Esc or right click. While points are added, the viewport has an orange frame and a banner saying what to click; clicks on the sidebar, toolbar or header go to their buttons, not to the plan. Snap to Crosses (off by default) moves each point to the center of the nearest dark mark: good for crosses that stand alone, but lines or text near a cross pull the point off.
 3. Enter Rechtswert and Hochwert of the first two points in the list. From the third point on, the coordinates are predicted from the others and rounded to the grid, and marked as guesses (?). Check them against the labels on the frame, then click ? to confirm them, or type the right value. Grid Spacing is 100 m by default. Set it to the grid of the plan, or to 0 to take it from the values read: then the prediction goes to the coarsest grid line it lies near (crosses read 1000 m apart may lie on a 100 m grid).
 
@@ -133,15 +133,15 @@ Look on the plan for "Lagesystem", "Lagebezug" or "Koordinatensystem". The sideb
 
 | On the plan | Choose | Values |
 |---|---|---|
-| DB_REF, DB_REF2003, DB_REF2016, DB-Referenzsystem | DB_REF | Rechtswert with 7 digits, zone in front: 3588400 |
+| DB_REF, DB_REF2003, DB_REF2016, DB-Referenzsystem | DB_REF | Rechtswert with 7 digits, zone in front: 3600400 |
 | DHDN, DHDN 90, Gauß-Krüger, GK, Bessel, Potsdam datum | DHDN | Rechtswert with 7 digits: 4590250 |
-| ETRS89, UTM, EPSG:25832 / 25833 | ETRS89 / UTM | Easting with 8 digits (32588400) or 6 digits (588400, set the zone) |
+| ETRS89, UTM, EPSG:25832 / 25833 | ETRS89 / UTM | Easting with 8 digits (32600400) or 6 digits (600400, set the zone) |
 
 DHHN92, DHHN2016, NHN and NN are height systems (Höhensysteme), never Lagesysteme. The height system does not matter here, because the plan is placed on the ground. A plan that says "Höhensystem DB_REF, Koordinatensystem DHHN92" has its labels mixed up: DB_REF is the Lagesystem, so choose DB_REF.
 
 DB_REF and DHDN give nearly the same numbers. Mixing them up moves the plan by 0.2 to 1 m. When unsure, take DB_REF for DB plans.
 
-Count the digits on the plan and do not add any. A 6-digit label like 582450 is a UTM easting (ETRS89 / UTM, usually zone 32), not a Gauß-Krüger Rechtswert without its zone digit. Read as Gauß-Krüger 3582450, the plan lands about 100 to 150 m off east-west and about 2 km off north-south; with only Rechtswerte read and Hochwerte guessed, the north-south part hides in the guesses. Changing the coordinate system takes all guessed values again in the new system; Update Guesses does the same after you moved the plan by hand.
+Count the digits on the plan and do not add any. A 6-digit label like 594450 is a UTM easting (ETRS89 / UTM, usually zone 32), not a Gauß-Krüger Rechtswert without its zone digit. Read as Gauß-Krüger 3594450, the plan lands about 100 to 150 m off east-west and about 2 km off north-south; with only Rechtswerte read and Hochwerte guessed, the north-south part hides in the guesses. Changing the coordinate system takes all guessed values again in the new system; Update Guesses does the same after you moved the plan by hand.
 
 The coordinates go through WGS84 with the 7-parameter transformations PROJ uses (DHDN about 1 m, DB_REF a few decimeters). Umgebung's map projection stretches north-south by about 0.3 % against east-west, which a plane with uniform scale cannot follow: at the edges of a 1 km sheet, the plan can be up to about 1 m off the Umgebung maps. The report after Place in Scene says how much.
 
@@ -151,11 +151,11 @@ For plans without coordinates, such as Ansichten: put the 3D cursor on a scene p
 
 ### Place by Kilometrierung
 
-For DB Lagepläne without grid crosses: they show the Kilometrierung of the Strecke (hectometer labels like 5,3 / 5,4 / 5,5 along the track) and landmarks with their km, such as "EÜ (Weg) 5240/5,504/1616" for a bridge on Strecke 5240 at km 5,504. The scene needs the Kilometrierung line of that Strecke from BII Umgebung (a curve "KM-Linie 5240 ..." with its tick marks). Sidebar > BII Plan > Kilometrierung:
+For DB Lagepläne without grid crosses: they show the Kilometrierung of the Strecke (hectometer labels like 1,1 / 1,2 / 1,3 along the track) and landmarks with their km, such as "EÜ (Weg) 9999/1,234/0001" for a bridge on Strecke 9999 at km 1,234. The scene needs the Kilometrierung line of that Strecke from BII Umgebung (a curve "KM-Linie 9999 ..." with its tick marks). Sidebar > BII Plan > Kilometrierung:
 
-1. Enter the Strecke (5240). Empty works when the scene has only one Strecke. The panel shows the km range of its Kilometrierung lines.
+1. Enter the Strecke (9999). Empty works when the scene has only one Strecke. The panel shows the km range of its Kilometrierung lines.
 2. Move the plan roughly into place by hand (optional: two km points far apart fix it from anywhere).
-3. Click + and then a point on the plan track: a hectometer mark, a landmark. Shift-click + to add several, until Esc. Type the km printed there, as on the plan: `5,3`, `5,504`, `13,4+23,05`, or the whole landmark label (`5240/5,504/1616`, which also sets the Strecke). New points get a predicted km (≈, a guess) once two km are typed or the plan is placed; click ? to confirm it, or type the right one. A point without km (or with a guessed km) only lies on the track: it pulls the plan track onto the scene track, across the track.
+3. Click + and then a point on the plan track: a hectometer mark, a landmark. Shift-click + to add several, until Esc. Type the km printed there, as on the plan: `1,2`, `1,234`, `13,4+23,05`, or the whole landmark label (`9999/1,234/0001`, which also sets the Strecke). New points get a predicted km (≈, a guess) once two km are typed or the plan is placed; click ? to confirm it, or type the right one. A point without km (or with a guessed km) only lies on the track: it pulls the plan track onto the scene track, across the track.
 4. Align by Kilometrierung turns the plan about the vertical axis and moves it. The Maßstab stays, unless Fit Scale is on: then the fit measures the Maßstab from the km points and landmarks and scales the plan, as Place in Scene does with grid crosses. That needs km points or landmarks some distance apart, else the plan keeps its Maßstab and the report says so. Fit Scale is the same switch as in Align to Scene. Each km point lies at its km along the Strecke and on the track; Track sets which scene lines count as the track: the Kilometrierung line, or the track axes (Gleisachsen) BII Umgebung built for the Strecke (Auto takes the track axes when there are any).
 
 Landmarks you can find in the scene, such as a bridge edge on the map or a model, are more accurate than the OSM Kilometrierung (which is an approximation: a few meters off along the track, in places 20 m or more; on plans with a coordinate grid, use Georeference instead): put the 3D cursor there and add an Align to Scene point (see below) on the plan. Align by Kilometrierung uses those points with Landmark Weight (10 against 1 for a km point; 0 leaves them out).
@@ -181,7 +181,7 @@ plan_api.plan_to_world(plan, 1820, 450, 'PDF')      # world Vector of a point on
 plan_api.world_to_plan(plan, (x, y, z), 'IMAGE')    # and back
 plan_api.georeference(plan, [(u, v, easting, northing), ...], 'IMAGE', crs='DB_REF')  # grid crosses
 plan_api.find_grid(plan)                            # grid crosses found on the original file
-plan_api.place_from_grid(plan, [(box_id, 3589300), ...])  # numbers read on grid_labels() images
+plan_api.place_from_grid(plan, [(box_id, 3601300), ...])  # numbers read on grid_labels() images
 plan_api.validate(plan)                             # ok, problems, notes: all checks in one call
 plan_api.plan_colors(plan)                          # the colors the plan uses, to match with its key
 plan_api.vector_symbols(plan)                       # PDF: signal symbols (feet, signals), Ne 3 boards; red by default
@@ -189,7 +189,7 @@ plan_api.vector_symbols(plan, color=(0.8, 0, 0.4))  # in the color the plan's ke
 plan_api.groups_without_signal(plan)               # symbol groups with no placed signal at them
 plan_api.align_to_scene(plan, [(u, v, (x, y, z)), ...], 'PDF')  # points onto scene points
 plan_api.attach_to_neighbor(plan, other, [(u1, v1), (u2, v2)], [(u1, v1), (u2, v2)], 'IMAGE')
-plan_api.align_by_km(plan, [(u, v, "5,3"), (u, v, "5,4")], strecke="5240")
+plan_api.align_by_km(plan, [(u, v, "1,2"), (u, v, "1,3")], strecke="9999")
 plan_api.fit_to_plans(plan, apply=False)            # move/turn onto the grid-placed plans under it
 plan_api.crop(plan, 63.5, 318.5, 2187, 603.5, 'PDF')
 plan_api.auto_crop(plan)
@@ -226,7 +226,7 @@ Kabeltiefbau plans (KTB) draw a cable trough as two parallel lines about 0.5 mm 
 ```python
 from bl_ext.user_default.bii_blender_import import plan_api
 
-plan_api.align_by_km(plan, plan_api.km_marks(plan), strecke="5240", unit='PDF')  # place by the hectometer marks
+plan_api.align_by_km(plan, plan_api.km_marks(plan), strecke="9999", unit='PDF')  # place by the hectometer marks
 plan_api.fit_to_plans(plan)                         # then onto the plans placed by their grid
 plan_api.kabel_lines(plan)                          # centre lines of troughs and Gleisquerungen, world
 plan_api.schacht_marks(plan)                        # Schächte: (world point, (short, long) in m)
@@ -234,7 +234,7 @@ out = plan_api.build_kabelkanal(sheets)             # one mesh "Kabelkanal Neuba
 plan_api.build_kabelkanal(sheets, name="Kabelkanal Rückbau", color=(0.65, 0.32, 0))  # the key's Rückbau color
 ```
 
-- `km_marks(plan)` reads the hectometer labels ("55,3") and the small circle on the track that belongs to each, in PDF points. A sheet that shows several Strecken uses the longest run of labels; `km_range=(55.0, 58.0)` picks one.
+- `km_marks(plan)` reads the hectometer labels ("12,3") and the small circle on the track that belongs to each, in PDF points. A sheet that shows several Strecken uses the longest run of labels; `km_range=(12.0, 15.0)` picks one.
 - `build_kabelkanal(plans, name, z=-1.0, merge=0.8)` merges the lines of overlapping sheets (parts within `merge` m of a line already there are dropped, line ends within 1.5 m of another line are joined to it) and builds an edge mesh at height `z`. Every Schacht is a vertex on its trough with the point attributes `Schacht` (size x, y and a height of 2 m; the rectangle is a symbol, so each side is at least 0.8 m) and `Schacht Rotation` (along the trough). The mesh gets the Geometry Nodes group `Kabelkanäle` from `Kabelkanäle.blend` of the first asset library that has it, with Generate Schotter on and Schacht Size and Schacht Rotation set to the attributes. Without such a library the mesh has no modifier and `out["note"]` says so. An object of the same name is replaced.
 - `plan_vector.trough_lines(path)`, `km_marks(path)` and `schacht_marks(path)` do the same on a PDF file without Blender, in PDF points.
 

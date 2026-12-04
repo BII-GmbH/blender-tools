@@ -625,7 +625,7 @@ def drawing_right(path, page_index=0):
 
 
 def km_marks(path, massstab=1000.0, km_range=None, page_index=0):
-    """[(x, y, "55,3")]: the hectometer marks of the Strecke, the small circle on the track that belongs
+    """[(x, y, "12,3")]: the hectometer marks of the Strecke, the small circle on the track that belongs
     to each km label. Of several Strecken on the sheet, the longest run of labels 100 m apart counts,
     or the labels within km_range = (from, to). A circle is chosen per label so that the marks lie
     100 m apart on the sheet."""

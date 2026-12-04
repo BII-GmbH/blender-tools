@@ -119,7 +119,7 @@ The skill `skills/bii-equipment-rig` in this repo tells an AI agent (Claude Code
 
 ## The .dequip format
 
-A zip archive (dProB's asset system, format `ScriptableEquipment_v2`): `asset_guid.txt`, `dProB_asset_metadata.json`, `model.json` (the `EquipmentAssetModel` of `BII.Common.Equipment`) and the FBX under `<geometry id>/<name>.fbx`. `dequip_format.py` writes and reads it; `PRODUCT_VERSION` there is the dProB version whose format it writes.
+A zip archive (dProB's asset system, format `ScriptableEquipment_v2`): `asset_guid.txt`, `dProB_asset_metadata.json`, `model.json` (the equipment model) and the FBX under `<geometry id>/<name>.fbx`. `dequip_format.py` writes and reads it; `PRODUCT_VERSION` there is the dProB version whose format it writes.
 
 ## Tests
 

@@ -13,7 +13,6 @@ the mode: the gizmo disappears and the joints go back to their values from befor
 IkSession is the mode without the UI (also for scripts and tests).
 """
 
-import math
 import threading
 import time
 

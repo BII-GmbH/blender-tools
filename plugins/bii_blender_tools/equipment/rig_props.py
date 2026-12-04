@@ -17,7 +17,7 @@ joints therefore must not use delta transforms otherwise.
 import math
 
 import bpy
-from mathutils import Euler, Matrix, Quaternion, Vector
+from mathutils import Euler, Matrix, Vector
 
 from . import dequip_format
 

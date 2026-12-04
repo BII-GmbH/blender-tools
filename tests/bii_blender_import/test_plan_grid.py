@@ -90,7 +90,7 @@ class SolveTest(unittest.TestCase):
         img, a, b, o = sheet(angle)
         return plan_grid.find_grid(img, DPI, massstab=MASSSTAB)
 
-    def truth(self, g, e0=3589000.0, n0=5546000.0, e_fam="i", se=100, sn=-100):
+    def truth(self, g, e0=3601000.0, n0=5526000.0, e_fam="i", se=100, sn=-100):
         """Values printed on line (family, index), for a plan with eastings on e_fam lines."""
         def value(fam, idx):
             return (e0 + se * idx) if fam == e_fam else (n0 + sn * idx)

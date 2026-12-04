@@ -1,13 +1,13 @@
 """.dequip files: dProB scriptable equipment assets (format ScriptableEquipment_v2).
 
-A .dequip is a zip archive (dProB's AssetSystem):
+A .dequip is a zip archive:
 - asset_guid.txt               GUID of this asset file (new for every export)
 - dProB_asset_metadata.json    {"Format": "ScriptableEquipment_v2", "ProductVersion": "..."}
-- model.json                   EquipmentAssetModel (BII.Common.Equipment, EquipmentIO.cs)
+- model.json                   the equipment model: hierarchy, joints, capabilities
 - <geometry id>/<name>.fbx     the FBX that the hierarchy elements take their meshes from
 
-model.json is Newtonsoft JSON of C# records: property names as in C#, Option<T> as the value or
-null, enums as strings, and union cases (AssetUnion) as objects with a "$case" field.
+model.json: optional values are the value or null, enums are strings, and union cases are
+objects with a "$case" field.
 """
 
 import json

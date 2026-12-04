@@ -51,7 +51,7 @@ VOLUNTEER_SOURCES = {'OSM', 'OSM_ORM', 'BKG_ORM', 'TOPO'}
 VOLUNTEER_LIMIT = 250
 
 # Luftbilder der eigenen Geo-Box: keine URL-Vorlage, sondern ein angemeldeter
-# WMS-Abruf je Kachel (siehe simbox.py). Die Quellenangabe hängt davon ab,
+# Abruf je Kachel (siehe simbox.py). Die Quellenangabe hängt davon ab,
 # welche Landes-Orthophotos die geladenen Kacheln tatsächlich liefern.
 IMAGERY = 'SIMBOX_LUFTBILD'
 SOURCES[IMAGERY] = ("simbox:imagery", 19, 256, None, "Luftbilder: Geo-Box (simbox)")

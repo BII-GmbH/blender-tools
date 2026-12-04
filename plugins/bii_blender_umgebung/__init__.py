@@ -1,21 +1,7 @@
-"""Kilometrierung entlang von Bahnstrecken aus OpenStreetMap / OpenRailwayMap.
+"""Umgebung zu Bahnstrecken aus OpenStreetMap / OpenRailwayMap und Höhendaten.
 
-Erzeugt ausschließlich die Kilometrierungslinie (Gleisachse) und die
-Kilometerwerte als Beschriftung - keine Schienengeometrie.
+Baut Kilometrierung, Gleisachsen, Gelände mit Kartentextur und Gebäude auf.
 """
-
-# Für Blender-Versionen vor 4.2 (klassische Add-ons). Ab 4.2 gilt das
-# blender_manifest.toml der Erweiterung.
-bl_info = {
-    "name": "BII Umgebung",
-    "author": "Stefan Brauner",
-    "version": (1, 29, 0),
-    "blender": (3, 3, 0),
-    "location": "3D-Ansicht > Seitenleiste (N) > Umgebung",
-    "description": "Umgebung zu Bahnstrecken aufbauen: Kilometrierungslinie, Gleisachsen, "
-                   "Gelände, Kartentextur und Gebäude (Daten: OpenStreetMap / amtliche DGM)",
-    "category": "Import-Export",
-}
 
 import importlib
 import sys
@@ -37,7 +23,7 @@ def _reload():
 if "bpy" in locals():                                             # pragma: no cover
     _reload()
 
-import bpy  # noqa: E402
+import bpy  # noqa: E402, F401  (für den Reload-Test oben)
 
 
 def register():

@@ -91,8 +91,6 @@ def _points_changed(self, context):
     _redraw(self, context)
 
 
-AXES = ("easting", "northing")
-
 # Where a Rechtswert or Hochwert comes from. Only READ values decide the fit;
 # GUESSED ones (from the scene position or predicted from the other points)
 # only fill in what the read values leave open; EMPTY ones take no part.
@@ -635,13 +633,7 @@ def add_export_shader(mat):
         return False
     bsdf = nodes.get(EXPORT_SHADER)
     if bsdf is not None:
-        if nodes.get(EXPORT_IMAGE) is not None:
-            return False
-        # an older plan: its export shader took the plan's own image node
-        export_tex = _export_image_node(nodes, tex)
-        links.new(export_tex.outputs["Color"], bsdf.inputs["Base Color"])
-        nodes.active = tex
-        return True
+        return False
     outputs = [n for n in nodes if n.type == 'OUTPUT_MATERIAL']
     active = next((n for n in outputs if n.is_active_output), outputs[0] if outputs else None)
     bsdf = nodes.new('ShaderNodeBsdfPrincipled')
@@ -849,28 +841,6 @@ def bake_export(obj):
         bpy.data.images.remove(old)
     pg.export_key = export_key(pg)
     return baked
-
-
-def _undo_auto_export(pg):
-    """A build before Bake for Export set the export shader's Alpha to the
-    Opacity and could put an "opaque" copy into it: the bake has both now."""
-    nodes = pg.material.node_tree.nodes
-    bsdf, node = nodes.get(EXPORT_SHADER), nodes.get(EXPORT_IMAGE)
-    if bsdf is not None and bsdf.inputs["Alpha"].default_value != 1.0:
-        bsdf.inputs["Alpha"].default_value = 1.0
-    if node is not None and node.image is not None and node.image.name.endswith(" opaque"):
-        node.image = pg.image
-
-
-@bpy.app.handlers.persistent
-def _add_export_shaders(*_args):
-    """Give plans imported with an older version the shader for FBX export,
-    with the plan's Opacity as its Alpha."""
-    for obj in bpy.data.objects:
-        pg = getattr(obj, "bii_plan", None)
-        if pg is not None and pg.is_plan and pg.material is not None and obj.library is None:
-            add_export_shader(pg.material)
-            _undo_auto_export(pg)
 
 
 _PATH_PROPS = ("source", "full_png")
@@ -1540,18 +1510,12 @@ def register():
     bpy.types.Object.bii_plan = PointerProperty(type=PlanSettings)
     bpy.types.Scene.bii_plan_multi = PointerProperty(type=PlanMultiSettings)
     bpy.types.TOPBAR_MT_file_import.append(menu_func_import)
-    bpy.app.handlers.load_post.append(_add_export_shaders)
     bpy.app.handlers.save_pre.append(_paths_for_save)
     bpy.app.handlers.save_post.append(_paths_after_save)
-    # The file open when the extension is enabled; bpy.data is not ready during register.
-    bpy.app.timers.register(_add_export_shaders, first_interval=0.1)
 
 
 def unregister():
-    if bpy.app.timers.is_registered(_add_export_shaders):
-        bpy.app.timers.unregister(_add_export_shaders)
-    for handlers, func in ((bpy.app.handlers.load_post, _add_export_shaders),
-                           (bpy.app.handlers.save_pre, _paths_for_save),
+    for handlers, func in ((bpy.app.handlers.save_pre, _paths_for_save),
                            (bpy.app.handlers.save_post, _paths_after_save)):
         if func in handlers:
             handlers.remove(func)

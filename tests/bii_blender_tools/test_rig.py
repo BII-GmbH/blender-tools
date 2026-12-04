@@ -20,7 +20,7 @@ from mathutils import Euler, Matrix, Vector
 
 import bii_blender_tools
 from bii_blender_tools.equipment import (dequip_format, dprob_math, fbx_binary, rig_api as rig,
-                                   rig_export, rig_props)
+                                   rig_props)
 from bii_blender_tools.equipment.rig_props import RigError
 
 TOL = 1e-5

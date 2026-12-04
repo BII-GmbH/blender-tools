@@ -20,7 +20,6 @@ from . import bulk_assign_ifc_class
 from . import bulk_material_dropdown
 from . import add_ifc_property
 from . import clean_reduce_ifc
-from . import upgrade_to_IFC4
 from . import export_rail_asset
 from . import fbx_export_preset
 from . import equipment
@@ -32,7 +31,6 @@ def register():
     bulk_material_dropdown.register()
     add_ifc_property.register()
     clean_reduce_ifc.register()
-    # upgrade_to_IFC4.register()
     export_rail_asset.register()
     fbx_export_preset.register()
     equipment.register()
@@ -45,7 +43,6 @@ def unregister():
     bulk_material_dropdown.unregister()
     add_ifc_property.unregister()
     clean_reduce_ifc.unregister()
-    # upgrade_to_IFC4.unregister()
     export_rail_asset.unregister()
     fbx_export_preset.unregister()
 

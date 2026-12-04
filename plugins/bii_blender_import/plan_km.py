@@ -2,7 +2,7 @@
 
 DB Lagepläne often have no grid crosses, only the Kilometrierung of the
 Strecke (hectometer labels like 5,3 / 5,4 along the track) and landmarks
-labeled with Strecke and km ("EÜ (Weg) 5240/5,504/1616"). The plan is placed
+labeled with Strecke and km ("EÜ (Weg) 9999/1,234/0001"). The plan is placed
 by a rigid fit in the ground plane: rotation about the vertical axis and a
 shift, with the Maßstab locked or, on request, fitted too.
 
@@ -34,7 +34,7 @@ _LANDMARK_RE = re.compile(
 def parse_km(text):
     """km value of a label as written on DB plans, or None.
 
-    "5,3" and "5.3" are km 5.3, "5,504" km 5.504. "13,4+23,05" (DB notation
+    "5,3" and "5.3" are km 5.3, "1,234" km 1.234. "13,4+23,05" (DB notation
     for hectometer plus meters) is km 13.42305. Returns km in kilometers.
     """
     m = _KM_RE.match(text or "")
@@ -48,7 +48,7 @@ def parse_km(text):
 
 
 def parse_label(text):
-    """(Strecke, km) from a landmark label like "EÜ (Weg) 5240/5,504/1616".
+    """(Strecke, km) from a landmark label like "EÜ (Weg) 9999/1,234/0001".
 
     Without Strecke number, only a km: (None, km). (None, None) if the text
     has neither.
@@ -63,7 +63,7 @@ def parse_label(text):
 
 
 def format_km(km):
-    """km the way DB plans write it: 5,3 for hectometers, else 5,504."""
+    """km the way DB plans write it: 5,3 for hectometers, else 1,234."""
     if abs(km * 10 - round(km * 10)) < 1e-6:
         return f"{km:.1f}".replace(".", ",")
     return f"{km:.3f}".replace(".", ",")

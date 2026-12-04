@@ -49,10 +49,10 @@ class OriginFromUmgebungTest(unittest.TestCase):
 
     def test_center_mode(self):
         self.props.area_mode = 'CENTER'
-        self.props.center_lat, self.props.center_lon = 50.057, 10.232
+        self.props.center_lat, self.props.center_lon = 50.25, 9.75
         lat, lon = plan_georef.umgebung_origin(bpy.context.scene)
-        self.assertAlmostEqual(lat, 50.057, places=5)
-        self.assertAlmostEqual(lon, 10.232, places=5)
+        self.assertAlmostEqual(lat, 50.25, places=5)
+        self.assertAlmostEqual(lon, 9.75, places=5)
 
     def test_box_mode_is_its_middle(self):
         self.props.area_mode = 'BBOX'

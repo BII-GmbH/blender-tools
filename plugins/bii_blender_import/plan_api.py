@@ -720,7 +720,7 @@ def find_grid(obj, add_points=True):
 GRID_LABEL_QUESTION = (
     "Numbered boxes from a scanned plan, separated by black lines. Each box shows the same piece "
     "twice: as printed (top) and turned 180 degrees (bottom). For each box: if one of the two shows "
-    "an upright coordinate number (7 digits, like 3589300 or 5546100), give that number; else NONE. "
+    "an upright coordinate number (7 digits, like 3601300 or 5526100), give that number; else NONE. "
     "Reply only with lines 'n: number' or 'n: NONE'.")
 
 
@@ -1717,7 +1717,7 @@ def pdf_path(obj):
 
 
 def km_marks(obj, km_range=None):
-    """[(u, v, "55,3")] in PDF points: the hectometer marks of a PDF plan (a Kabeltiefbau sheet), for
+    """[(u, v, "12,3")] in PDF points: the hectometer marks of a PDF plan (a Kabeltiefbau sheet), for
     align_by_km(obj, km_marks(obj), unit='PDF'). km_range = (from, to) picks the Strecke when the
     sheet shows several."""
     from . import plan_vector

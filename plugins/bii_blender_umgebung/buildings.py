@@ -194,18 +194,5 @@ def bbox_test(projection, bbox):
     return innerhalb
 
 
-def total_vertices(buildings):
-    """Anzahl der Eckpunkte, die das Mesh bekommen würde."""
-    return sum(2 * len(b.points) for b in buildings)
-
-
-def footprint_bounds(buildings):
-    if not buildings:
-        return None
-    xs = [p[0] for b in buildings for p in b.points]
-    ys = [p[1] for b in buildings for p in b.points]
-    return min(xs), min(ys), max(xs), max(ys)
-
-
 def distance(a, b):
     return math.dist(a, b)

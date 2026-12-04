@@ -4,12 +4,9 @@ import json
 import zipfile
 import io
 import os
-import math
 import bmesh
-from mathutils import Vector
 from math import degrees
 from bpy_extras.io_utils import ExportHelper
-from collections import defaultdict, deque
 
 def menu_func_export(self, context):
     self.layout.operator(ExportDProBRailAssetOperator.bl_idname, text="dProB Rail Asset (.dasset)")

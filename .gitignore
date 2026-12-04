@@ -170,3 +170,6 @@ cython_debug/
 *.blend3
 *.blend@
 blendcache_*/
+# Local tool caches and macOS metadata
+.ruff_cache/
+.DS_Store

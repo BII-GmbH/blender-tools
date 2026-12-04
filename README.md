@@ -19,6 +19,10 @@ It is the release marked Latest, so `/releases/latest` leads to it. Pre-releases
 
 BII Tools also has [equipment rigs](plugins/bii_blender_tools/equipment/README.md): it rigs a model with joints (revolute, prismatic, ball), previews the movements and exports it as a dProB scriptable equipment (`.dequip`). Its `rig_api` lets scripts and AI agents do the same through a Blender MCP server; the skill `skills/bii-equipment-rig` describes how (see [Skills for AI agents](#skills-for-ai-agents)).
 
+## Working on this repo
+
+Read [AGENTS.md](AGENTS.md) first: the rules for code, tests and what must not be published (the repo is public). CI checks every pull request (`.github/workflows/checks.yml`). In Claude Code, the skills `review` and `ship` in `.claude/skills/` review a change and take it to a pull request.
+
 ## Skills for AI agents
 
 `skills/` holds skills in the [Agent Skills](https://agentskills.io) format: each folder has a `SKILL.md` that tells an agent how to do a task in Blender with the plugins. Claude Code and Codex both read them.

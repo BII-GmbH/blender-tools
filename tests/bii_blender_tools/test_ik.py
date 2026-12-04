@@ -203,7 +203,6 @@ class SolverTest(IkTestCase):
     def test_pitch_reversal_keeps_hook_level(self):
         truck_crane()
         rig.set_ik_target("HookPoint", name="Move Hook", orientation_weight=0.001, loops=10, iterations=100)
-        start = rig.describe_joint("HookPoint")
         res = rig.solve_ik("HookPoint", position_world=(0, -2, 9))
         self.assertLess(res["position_error_m"], 0.01)
         self.assertAlmostEqual(res["values"]["Reversal"], res["values"]["Boom"], places=4)

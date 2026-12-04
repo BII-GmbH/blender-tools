@@ -56,7 +56,7 @@ def add_curve(name, points, collection, **props):
     return obj
 
 
-def build_umgebung_line(length=1200.0, strecke="5240"):
+def build_umgebung_line(length=1200.0, strecke="9999"):
     """A Kilometrierung line like BII Umgebung builds it, km 5,0 at its start."""
     label = f"{strecke}  Teststrecke"
     coll = bpy.data.collections.new(f"KM {label}")
@@ -120,20 +120,20 @@ class PlanPlaceTest(unittest.TestCase):
             self.assertLess((got - want).xy.length, tolerance, f"sheet point {x}, {y}")
 
     def test_km_line_from_umgebung(self):
-        line_obj = plan_place.km_line_objects(bpy.context.scene, "5240")[0]
+        line_obj = plan_place.km_line_objects(bpy.context.scene, "9999")[0]
         line = plan_place.km_line_from_object(line_obj)
         self.assertAlmostEqual(line.km_range[0], 5.0)
         self.assertAlmostEqual(line.km_range[1], 6.2)
         pos, _ = line.position(5.3)
         self.assertLess((Vector((*pos, 0)) - km_point(5.3)).length, 0.05)
-        self.assertEqual(plan_place.scene_strecken(bpy.context.scene), ["5240"])
-        self.assertEqual(plan_place.km_line_objects(bpy.context.scene, "5241"), [])
+        self.assertEqual(plan_place.scene_strecken(bpy.context.scene), ["9999"])
+        self.assertEqual(plan_place.km_line_objects(bpy.context.scene, "9996"), [])
 
     def test_align_by_km(self):
         plan = self.import_plan()
         truth = self.true_matrix()
         place = plan.bii_plan_place
-        place.strecke = "5240"
+        place.strecke = "9999"
         for km in ("5,3", "5,5"):
             p = place.km_points.add()
             p.name = f"K{len(place.km_points)}"
@@ -163,7 +163,7 @@ class PlanPlaceTest(unittest.TestCase):
         plan = self.import_plan()
         truth = self.true_matrix() @ Matrix.Diagonal((1.05, 1.05, 1.05, 1))
         place = plan.bii_plan_place
-        place.strecke = "5240"
+        place.strecke = "9999"
         for km in ("5,25", "5,4", "5,55"):
             p = place.km_points.add()
             p.name = f"K{len(place.km_points)}"
@@ -188,8 +188,8 @@ class PlanPlaceTest(unittest.TestCase):
         p = place.km_points.add()
         p.name = "K1"
         p.x, p.y = self.sheet_xy(truth, km_point(5.3))
-        p.km_text = "EÜ (Weg) 5240/5,3/1616"
-        self.assertEqual(place.strecke, "5240")
+        p.km_text = "EÜ (Weg) 9999/5,3/0001"
+        self.assertEqual(place.strecke, "9999")
         self.assertAlmostEqual(p.km, 5.3)
         p = place.km_points.add()
         p.name = "K2"
@@ -224,7 +224,7 @@ class PlanPlaceTest(unittest.TestCase):
     def test_no_line_for_strecke(self):
         plan = self.import_plan()
         place = plan.bii_plan_place
-        place.strecke = "6100"
+        place.strecke = "9997"
         p = place.km_points.add()
         p.km_text = "5,3"
         with self.assertRaises(ValueError):

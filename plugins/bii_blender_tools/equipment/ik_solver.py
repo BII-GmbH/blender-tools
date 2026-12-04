@@ -1,7 +1,7 @@
-"""dProB's Inverse Kinematics node, ported to numpy, plus the coupling loop of the generated
+"""The Inverse Kinematics node of dProB in numpy, plus the coupling loop of the generated
 IK capabilities.
 
-The solver repeats `InverseKinematicsNode` (BII.Common.VisualScripting, dProB 2026.2): damped least
+The solver works like dProB's IK node: damped least
 squares over the chain from the root joint to the end effector, lambda 0.1, step norm at most 0.1,
 scalar limits clamped after every step. Like dProB it measures the orientation error in degrees,
 times the orientation weight.

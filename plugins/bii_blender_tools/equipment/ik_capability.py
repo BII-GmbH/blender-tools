@@ -29,11 +29,10 @@ row below the Body), each one's data providers as a tree to its left and below, 
 next to each consumer instead of long wires, named frames around the sections.
 
 Ids: node ids are UUIDv5 of the capability id and a name, so a re-export writes the same graph.
-Built-in port ids are UUIDv5 (ISO OID namespace) of the port name, as dProB's PortIds.cs makes
-them. Joint and attachment point ids are the element id with bit 0 / bit 1 flipped
-(HierarchyElementId.AsRigJointId / AsAttachmentPointId).
+Built-in port ids are UUIDv5 (ISO OID namespace) of the port name, as dProB makes them. Joint
+and attachment point ids are the element id with bit 0 / bit 1 flipped.
 
-simulate() runs such a graph with the ported IK node, for tests and for checking a file.
+simulate() runs such a graph with the IK solver of ik_solver.py, for tests and for checking a file.
 """
 
 import math
@@ -41,12 +40,12 @@ import uuid
 
 import numpy as np
 
-from . import dprob_math, ik_solver, sample_graphs
+from . import ik_solver, sample_graphs
 
 ISO_OID = uuid.UUID("6ba7b812-9dad-11d1-80b4-00c04fd430c8")
-GRID = 32                     # NodeEditorUiConstants.GridSize: editor positions are pixels
+GRID = 32                     # grid size of dProB's node editor: editor positions are pixels
 
-# built-in macros (StreamingAssets/BuiltInTemplateMacros)
+# built-in macros of dProB
 LOOP_RANGE_MACRO = "00000000-0000-0000-0000-000000000004"
 LOOP_FIRST = "a0eb0f6b-e649-50e9-9df9-14cc3af9e2d1"
 LOOP_LAST = "cf487882-15c2-5b51-9fef-0a4f9e7cd91c"
@@ -93,7 +92,7 @@ SUCCESSOR = port("Successor")
 
 
 def flip_bit(element_id, index):
-    """HierarchyElementId.flipBitAt: .NET Guid byte order (little-endian first fields)."""
+    """Flips one bit of a GUID in .NET byte order (little-endian first fields)."""
     b = bytearray(uuid.UUID(element_id).bytes_le)
     b[index // 8] ^= 1 << (index % 8)
     return str(uuid.UUID(bytes_le=bytes(b)))

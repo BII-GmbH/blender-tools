@@ -22,4 +22,5 @@ paths_exclude_pattern = [
   "__pycache__/",
   "/.git/",
   "*.zip",
+  ".ruff_cache/",
 ]

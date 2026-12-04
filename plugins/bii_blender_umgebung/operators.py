@@ -10,7 +10,7 @@ import uuid
 
 import bpy
 import numpy as np
-from bpy.props import EnumProperty, StringProperty
+from bpy.props import EnumProperty
 from bpy.types import Operator
 
 from . import (buildings, builder, corridor as corridor_mod, dgm, geoproxy, maptexture, simbox,
@@ -1327,14 +1327,6 @@ class RC_OT_generate_rails(Operator):
             switches = complete
         tracks = [tracknetwork.densify(t, props.rails_spacing) for t in tracks]
         label = selected[0].name if len(selected) == 1 else "Gleisbild Auswahl"
-        if len(selected) > 1:
-            for item in selected:
-                legacy = bpy.data.collections.get("Gleise %s" % item.name.replace("/", "-"))
-                if legacy is not None and legacy.name != "Gleise " + label:
-                    builder.clear_generated(legacy)
-                    for child in legacy.children:
-                        if child.get("railway_switch_collection"):
-                            builder.clear_generated(child)
         stats = builder.build_track_splines(
             context, props, label, tracks, sampler=sampler,
             terrain=terrains if props.rails_drape == 'SHRINKWRAP' else None,

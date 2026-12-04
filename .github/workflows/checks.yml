@@ -1,0 +1,83 @@
+# Checks for every pull request and every push to main: the public-content check, Ruff
+# (fails on undefined names and syntax errors, warns on unused code) and the Blender test
+# suites of BII Tools and BII Import.
+# Runs in a few minutes; Blender and the test wheels are cached.
+
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same Blender as release-extension.yml
+  BLENDER_URL: https://download.blender.org/release/Blender5.2/blender-5.2.2-linux-x64.tar.xz
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Public content
+        run: python scripts/check_public.py
+
+      # Fails only on errors that crash or break code: syntax errors, undefined names,
+      # broken comparisons. Unused imports and variables are shown as warnings on the PR
+      # and do not fail it; agents fix them before a PR is opened (AGENTS.md).
+      - name: Python errors
+        run: pipx run ruff check --select E9,F63,F7,F82 --output-format github .
+
+      - name: Unused code (warnings only)
+        run: pipx run ruff check --select F --exit-zero --output-format github .
+
+      - name: Cache Blender and wheels
+        uses: actions/cache@v4
+        with:
+          path: |
+            blender
+            plugins/bii_blender_import/wheels
+          key: blender-${{ env.BLENDER_URL }}-${{ hashFiles('plugins/bii_blender_import/blender_manifest.toml') }}
+
+      - name: Install Blender
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1
+          if [ ! -x blender/blender ]; then
+            mkdir -p blender
+            curl -sSL "$BLENDER_URL" | tar -xJ -C blender --strip-components=1
+          fi
+
+      - name: Download test wheels
+        # Only the Linux wheels the import tests use; OpenCascade is not needed.
+        run: |
+          python - <<'EOF'
+          import os, sys, tomllib
+          sys.path.insert(0, "scripts")
+          from build_extension import download_wheel
+          source = "plugins/bii_blender_import"
+          manifest = tomllib.load(open(f"{source}/blender_manifest.toml", "rb"))
+          for wheel in manifest["wheels"]:
+              if "linux" in wheel and "cadquery" not in wheel:
+                  download_wheel(os.path.normpath(os.path.join(source, wheel)))
+          EOF
+
+      - name: Test BII Tools
+        run: blender/blender -b --factory-startup --python-exit-code 1 --python tests/bii_blender_tools/run_in_blender.py
+
+      - name: Test BII Import
+        run: blender/blender -b --factory-startup --python-exit-code 1 --python tests/bii_blender_import/run_in_blender.py
