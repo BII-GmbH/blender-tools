@@ -16,6 +16,14 @@ export adds the Crane type's three capabilities:
   Lift without a hook offset puts the hook above the cargo turned like the cargo (the sample
   used identity), so Deliver later turns the cargo as asked and Move Arm keeps the hook's heading.
 
+Feedback graphs, which dProB runs while the user edits the inputs in the planner (older versions
+ignore them): Lift and Deliver keep their checks (Report Error instead of Abort) and invoke Move
+Arm, whose feedback graph invokes the hook's capability, so its feedback graph shows the crane as
+a transparent copy at the computed pose (red when the hook misses the Destination). Move Arm also
+shows the carried cargo (Current Cargo) where it hangs at the Destination: Deliver's cargo lands at
+Deliver's Destination. The cargo stands at the Destination, not where the hook really ends up,
+since only the IK capability's own feedback graph knows that pose.
+
 Lift and Deliver keep the cargo in two equipment state variables, "Current Cargo" and
 "Current Cargo Hook Offset"; the export adds them (same ids as in dProB's samples).
 """
@@ -127,13 +135,57 @@ def move_arm_wrapper(equipment_id, capability):
                                "IndicatorData": [], "ShowInButtonWheel": True}}
 
 
+def move_arm_feedback(move_arm):
+    """Move Arm's feedback graph: the invocation (the hook capability's preview), then the carried
+    cargo, if any, at the Destination with its offset to the hook."""
+    fb = sample_graphs.feedback_graph(move_arm["Implementation"], "move arm")
+    graph = fb["GraphData"]
+    end = fb["EndNodeIds"][0]["Guid"]
+    to_end = next(c for c in graph["ExecutionConnections"] if c["ToNode"]["Guid"] == end)
+    graph["ExecutionConnections"].remove(to_end)
+    g = sample_graphs._Graph("move arm cargo")
+    g.ids.update(call=to_end["FromNode"]["Guid"], end=end)
+    g.var_get("cargo", 44 * 32, 10 * 32, sample_graphs.CARGO)
+    g.add("has cargo", 50 * 32, 10 * 32, "HasValueNode", T=sample_graphs.A("Subject"))
+    g.add("branch", 54 * 32, 4 * 32, "BranchNode")
+    g.var_get("offset", 52 * 32, 14 * 32, sample_graphs.CARGO_HOOK_OFFSET)
+    g.input("destination", 52 * 32, 16 * 32, "Destination")
+    g.add("place", 58 * 32, 14 * 32, "MakeGlobalNode", TLocal=sample_graphs.A("LocalPose"),
+          TGlobal=sample_graphs.A("GlobalPose"))
+    g.add("create", 58 * 32, 10 * 32, "CreatePreview")
+    g.add("pose", 62 * 32, 10 * 32, "SetPreviewPose")
+    g.add("show", 66 * 32, 4 * 32, "ShowPreview")
+    g.then("call", "branch")
+    g.then("branch", "show", "Then")
+    g.then("branch", "end", sample_graphs.BRANCH_FALSE)
+    g.then("show", "end")
+    g.link("cargo", "Value", "has cargo", "Input")
+    g.link("has cargo", "HasValue", "branch", "Condition")
+    g.link("offset", "Value", "place", "Local")
+    g.link("destination", "Value", "place", "Parent")
+    g.link("cargo", "Value", "create", "Subject")
+    g.link("create", "Preview", "pose", "Preview")
+    g.link("place", "Global", "pose", "Pose")
+    g.link("pose", "Result", "show", "Preview")
+    graph["Nodes"] += g.nodes
+    graph["EditorMetadata"] = [m for m in graph["EditorMetadata"] if m["Node"]["Guid"] != end] + g.meta + [
+        {"Node": {"Guid": end}, "Description": None, "Xpos": 70.0 * 32, "Ypos": 4.0 * 32}]
+    graph["ExecutionConnections"] += g.exec
+    graph["DataConnections"] += g.data
+    return fb
+
+
 def apply(model, equipment_id, hook_element_id, hook_name, capability):
-    """Adds the Crane type (Move Arm wrapper, Lift, Deliver) and its state variables to a model.json
-    dict. capability: the hook's generated IK capability. Returns the names of the state variables."""
-    crane = {"EquipmentType": CRANE_TYPE, "Implementations": [
-        move_arm_wrapper(equipment_id, capability),
-        sample_graphs.lift(ik_capability.attachment_point_id(hook_element_id), hook_name),
-        sample_graphs.deliver()]}
+    """Adds the Crane type (Move Arm wrapper, Lift, Deliver, each with a feedback graph) and its
+    state variables to a model.json dict. capability: the hook's generated IK capability. Returns
+    the names of the state variables."""
+    move_arm = move_arm_wrapper(equipment_id, capability)
+    move_arm["Implementation"]["FeedbackGraph"] = move_arm_feedback(move_arm)
+    lift = sample_graphs.lift(ik_capability.attachment_point_id(hook_element_id), hook_name)
+    deliver = sample_graphs.deliver()
+    for impl, name in ((lift, "lift"), (deliver, "deliver")):
+        impl["Implementation"]["FeedbackGraph"] = sample_graphs.feedback_graph(impl["Implementation"], name)
+    crane = {"EquipmentType": CRANE_TYPE, "Implementations": [move_arm, lift, deliver]}
     model["EquipmentTypeImplementations"] = [crane]
     model["StateVariables"] = sample_graphs.state_variables()
     return [v["Name"] for v in model["StateVariables"]]

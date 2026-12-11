@@ -18,6 +18,14 @@ the whole script and discards its processes, so nothing moves and a calling Lift
 cargo. Without a Max Distance
 the part moves to wherever the IK got, as before.
 
+Feedback graph: each capability also gets one, which dProB runs while the user edits the inputs
+in the planner (older dProB versions ignore it). It computes the same joint values as the
+capability and shows them as a transparent copy of the equipment (Create Preview, Set Preview
+Joint States, Show Preview) instead of moving the joints. With a Max Distance and an attachment
+point as target it reads where the point ends up in that copy (Get Preview Attachment Point
+Pose): farther than Max Distance from the Destination, the copy is red and Report Error shows the
+message the capability would abort with. A joint as target has no such check in the preview.
+
 The graph follows dProB's built-in Crane "Move Arm": the Inverse Kinematics node computes the
 joint values. When joints of the rig follow others or hold their value (Drive), the IK node cannot
 know that, so the graph runs it in a Loop Range and sets those joints after every pass, the next
@@ -85,6 +93,7 @@ FOR_EACH_INDEX = "c81b083a-0a0b-43fd-9f63-629e942f8f18"
 
 SELF_NAME_KEY = "BII.ScriptableTemplates.Capabilities.SelfInput"
 SELF_DESCRIPTION_KEY = "BII.ScriptableTemplates.Capabilities.SelfInputDescription"
+IS_VALID_OUTPUT = sample_graphs.IS_VALID_OUTPUT
 
 ROTATE_JOINT = sample_graphs.rotate_joint()        # LocalFunctionAssetModel from dProB's sample crane
 ROTATE_JOINT_JOINT, ROTATE_JOINT_ANGLE, ROTATE_JOINT_DURATION, ROTATE_JOINT_PROCESS = (
@@ -306,13 +315,17 @@ def _input_port(port_id, name, type_, description=None, localized=False, default
 
 
 def build(spec):
-    """Custom capability JSON (CustomCapabilityAssetModel) for an IK target (see build_graph)."""
-    return build_graph(spec)[1]
+    """Custom capability JSON (CustomCapabilityAssetModel) for an IK target, with its feedback
+    graph (see build_graph)."""
+    capability = build_graph(spec)[1]
+    capability["Implementation"]["FeedbackGraph"] = build_graph(spec, feedback=True)[1]
+    return capability
 
 
-def build_graph(spec):
+def build_graph(spec, feedback=False):
     """(Graph with the laid out nodes, custom capability JSON (CustomCapabilityAssetModel)) for an IK
-    target.
+    target. With feedback, the capability's feedback graph (FeedbackGraphAssetDataModel) instead:
+    the same joint values shown as a preview, nothing moved.
 
     spec: dict with
       id, name, description: the capability
@@ -333,7 +346,8 @@ def build_graph(spec):
       moved: [element id] of the joints to move (chain without Hold, and Follow joints)
     """
     cap_id = spec["id"]
-    g = Graph(cap_id)
+    g = Graph(str(uuid.uuid5(uuid.UUID(cap_id), "feedback graph")) if feedback else cap_id)
+    sig_id = Graph(cap_id).id          # the signature's ids, which the feedback graph reads too
     joints = spec["joints"]
     chain = set(spec["chain"])
     coupled = bool(spec["couplings"])
@@ -341,10 +355,10 @@ def build_graph(spec):
     kinds_in_chain = {joints[e][1] for e in spec["chain"]}
 
     # ---- signature
-    ins = {"Destination": g.id("input Destination"), "Duration": g.id("input Duration"),
-           "Iterations": g.id("input Iterations"), "Orientation Weight": g.id("input Orientation Weight"),
-           "Start Away from Limits": g.id("input Start Away from Limits"), "Passes": g.id("input Passes"),
-           "Position Only": g.id("input Position Only"), "Max Distance": g.id("input Max Distance")}
+    ins = {"Destination": sig_id("input Destination"), "Duration": sig_id("input Duration"),
+           "Iterations": sig_id("input Iterations"), "Orientation Weight": sig_id("input Orientation Weight"),
+           "Start Away from Limits": sig_id("input Start Away from Limits"), "Passes": sig_id("input Passes"),
+           "Position Only": sig_id("input Position Only"), "Max Distance": sig_id("input Max Distance")}
     inputs = [
         _input_port(port("Self"), SELF_NAME_KEY, atomic("Subject"), SELF_DESCRIPTION_KEY, localized=True),
         _input_port(ins["Destination"], "Destination", atomic("GlobalPose"),
@@ -376,9 +390,11 @@ def build_graph(spec):
                               "this from the Destination (empty: no check)",
                               default=None if max_distance is None else unit_value("PRISMATIC", max_distance),
                               optional=True))
-    out_id = g.id("output Processes")
+    out_id = sig_id("output Processes")
     outputs = [{"Id": {"Guid": out_id}, "Name": {"Text": "Processes", "$case": "Plain"}, "Type": LIST_PROCESS,
                 "Description": None, "IsOptional": False}]
+    if feedback:
+        outputs = IS_VALID_OUTPUT
 
     start, end = g.id("start"), g.id("end")
     g.nodes[start] = Node(start, None, "Start", [], [i["Id"]["Guid"] for i in inputs], False, [SUCCESSOR],
@@ -396,7 +412,8 @@ def build_graph(spec):
         for kind in ("REVOLUTE", "PRISMATIC", "BALL"):
             if kind != "BALL" or "BALL" in kinds_in_chain:
                 variable(kind, DICT_VAR[kind], dict_type(VALUE_TYPE[kind]))
-    variable("PROCESSES", "Processes", LIST_PROCESS)
+    if not feedback:
+        variable("PROCESSES", "Processes", LIST_PROCESS)
 
     exec_chain = [start]          # main row, in order
 
@@ -758,6 +775,75 @@ def build_graph(spec):
         move_from = (ik, SUCCESSOR)
         body = None
 
+    moved = set(spec["moved"])
+    moved_kinds = [k for k in ("REVOLUTE", "PRISMATIC", "BALL")
+                   if any(joints[e][1] == k for e in moved) and k in result]
+
+    def moved_values(kind):
+        """The result dictionary of a kind without the joints in it that must not move (Hold)."""
+        d = result[kind]()
+        listed = [e for e in spec["chain"] if joints[e][1] == kind]
+        if coupled:
+            listed += [e for e, *_ in spec["couplings"] if joints[e][1] == kind and e not in listed]
+        for e in listed:
+            if e in moved:
+                continue
+            rm = g.add(g.unique("remove held"), {"TKey": atomic("RigJoint"), "TValue": atomic(VALUE_TYPE[kind]),
+                                                  "$case": "RemoveDictEntryNode"}, "Remove Value",
+                       ins=[port("Dictionary"), port("Key")], outs=[port("Result"), port("RemovedValue")])
+            g.link(*d, rm, port("Dictionary"))
+            g.link(*g.joint(e, joints[e][0]), rm, port("Key"))
+            d = (rm, port("Result"))
+        return d
+
+    def miss(reached):
+        """(Magnitude node, Compare node) of how far the part at the pose reached (LocalPose)
+        misses the Destination, compared with Max Distance (A > B: too far)."""
+        lpos, length = atomic("LocalPosition"), atomic("Length")
+        gap = g.binary("SubtractNode", "Subtract", lpos, lpos, atomic("LocalOffset"), out="Difference")
+        g.link(unpack_local(reached, "unpack reached part"), port("Position"), gap, port("A"))
+        g.link(unpack_local(destination(), "unpack reach destination"), port("Position"), gap, port("B"))
+        distance = g.add("distance", {"TVec": atomic("LocalOffset"), "TMag": length, "$case": "MagnitudeNode"},
+                         "Magnitude", ins=[port("Offset")], outs=[port("Magnitude")], style="collapsed")
+        g.link(gap, port("Difference"), distance, port("Offset"))
+        farther = g.add("farther", {"TA": length, "TB": length, "$case": "CompareNode"}, "Compare",
+                        ins=[port("A"), port("B")], outs=[port("A < B"), port("A = B"), port("A > B")])
+        g.link(distance, port("Magnitude"), farther, port("A"))
+        g.link(*g.input(ins["Max Distance"], MAX_DISTANCE, optional=True), farther, port("B"))
+        return distance, farther
+
+    def has_limit():
+        n = g.add("has max distance", {"T": atomic("Length"), "$case": "HasValueNode"}, "Has Value",
+                  ins=[port("Input")], outs=[port("HasValue")], style="collapsed")
+        g.link(*g.input(ins["Max Distance"], MAX_DISTANCE, optional=True), n, port("Input"))
+        return n, port("HasValue")
+
+    def reach_message(distance):
+        """Format node: the distance the part misses by and the Max Distance, in one message."""
+        length = atomic("Length")
+        args = g.add(g.unique("empty list"), {"T": length, "$case": "EmptyListNode"}, "Empty List",
+                     outs=[port("List")], style="collapsed"), port("List")
+        for src in ((distance, port("Magnitude")), g.input(ins["Max Distance"], MAX_DISTANCE, optional=True)):
+            app = g.add(g.unique("append"), {"T": length, "$case": "AppendNode"}, "Append",
+                        ins=[port("List"), port("Item")], outs=[port("New List")], style="collapsed")
+            g.link(*args, app, port("List"))
+            g.link(*src, app, port("Item"))
+            args = app, port("New List")
+        message = g.add("message", {"T": length, "$case": "FormatStringNode"}, "Format",
+                        ins=[port("Format"), port("Arguments")], outs=[port("Result")])
+        g.set(message, port("Format"),
+              {"Value": f"{spec['target'][1]} cannot reach the destination: it would end up {{0}} from it, "
+                        f"more than the {MAX_DISTANCE} of {{1}}", "$case": "String"})
+        g.link(*args, message, port("Arguments"))
+        return message, port("Result")
+
+    if feedback:
+        last = preview_section(g, spec, {k: moved_values(k) for k in moved_kinds}, move_from,
+                               miss, has_limit, reach_message)
+        g.nodes[end] = Node(end, None, "End", [IS_VALID_OUTPUT[0]["Id"]["Guid"]], [], True, [], "node", None)
+        g.then(last, end)
+        return g, {"GraphData": _graph_json(g, start, outputs, variables), "EndNodeIds": [{"Guid": end}]}
+
     # ---- moves: For Each entry of the result dictionaries one process, collected in Processes
     g.section = "Move the joints"
     pvid, pname = var_ids["PROCESSES"]
@@ -767,26 +853,10 @@ def build_graph(spec):
     g.link(empty, port("List"), s, port("ValueIn"))
     g.then(move_from[0], s, move_from[1])
     prev, slot = s, SUCCESSOR
-    moved = set(spec["moved"])
     functions = []
-    for kind in ("REVOLUTE", "PRISMATIC", "BALL"):
-        if not any(joints[e][1] == kind for e in moved) or kind not in result:
-            continue
+    for kind in moved_kinds:
         vt = atomic(VALUE_TYPE[kind])
-        d = result[kind]()
-        # joints in the dictionary that must not move (Hold)
-        listed = [e for e in spec["chain"] if joints[e][1] == kind]
-        if coupled:
-            listed += [e for e, *_ in spec["couplings"] if joints[e][1] == kind and e not in listed]
-        for e in listed:
-            if e in moved:
-                continue
-            rm = g.add(g.unique("remove held"), {"TKey": atomic("RigJoint"), "TValue": vt,
-                                                  "$case": "RemoveDictEntryNode"}, "Remove Value",
-                       ins=[port("Dictionary"), port("Key")], outs=[port("Result"), port("RemovedValue")])
-            g.link(*d, rm, port("Dictionary"))
-            g.link(*g.joint(e, joints[e][0]), rm, port("Key"))
-            d = (rm, port("Result"))
+        d = moved_values(kind)
         each = g.add(g.unique(f"for each {kind}"), {
             "MacroId": FOR_EACH_DICT_MACRO, "Name": "For Each Dictionary Entry",
             "ResolvedInputTypes": [{"InputId": {"Guid": FOR_EACH_DICT}, "Type": dict_type(VALUE_TYPE[kind])}],
@@ -831,13 +901,10 @@ def build_graph(spec):
     # the Destination. dProB reads the state with the planned processes applied (its own Lift
     # reads the hook's pose after Move Arm so too), and an abort discards them
     g.section = "Check the reach"
-    lpt, lpos, length = atomic("LocalPose"), atomic("LocalPosition"), atomic("Length")
-    has_limit = g.add("has max distance", {"T": length, "$case": "HasValueNode"}, "Has Value",
-                      ins=[port("Input")], outs=[port("HasValue")], style="collapsed")
-    g.link(*g.input(ins["Max Distance"], MAX_DISTANCE, optional=True), has_limit, port("Input"))
+    lpt = atomic("LocalPose")
     check = g.add("check limit", {"$case": "BranchNode"}, "Branch", ins=[port("Condition")],
                   exec_in=True, exec_outs=[BRANCH_THEN, BRANCH_ELSE])
-    g.link(has_limit, port("HasValue"), check, port("Condition"))
+    g.link(*has_limit(), check, port("Condition"))
     g.nodes[check].row_slots = (BRANCH_THEN, BRANCH_ELSE)
     g.then(prev, check, slot)
     reached = frame_of(spec["end_path"], spec["end"][1])        # current effective joint poses
@@ -846,38 +913,14 @@ def build_graph(spec):
         g.link(*reached, m, port("A"))
         g.link(*local_pose_of_target(), m, port("B"))
         reached = (m, port("Result"))
-    gap = g.binary("SubtractNode", "Subtract", lpos, lpos, atomic("LocalOffset"), out="Difference")
-    g.link(unpack_local(reached, "unpack reached part"), port("Position"), gap, port("A"))
-    g.link(unpack_local(destination(), "unpack reach destination"), port("Position"), gap, port("B"))
-    distance = g.add("distance", {"TVec": atomic("LocalOffset"), "TMag": length, "$case": "MagnitudeNode"},
-                     "Magnitude", ins=[port("Offset")], outs=[port("Magnitude")], style="collapsed")
-    g.link(gap, port("Difference"), distance, port("Offset"))
-    farther = g.add("farther", {"TA": length, "TB": length, "$case": "CompareNode"}, "Compare",
-                    ins=[port("A"), port("B")], outs=[port("A < B"), port("A = B"), port("A > B")])
-    g.link(distance, port("Magnitude"), farther, port("A"))
-    g.link(*g.input(ins["Max Distance"], MAX_DISTANCE, optional=True), farther, port("B"))
+    distance, farther = miss(reached)
     out_of_reach = g.add("out of reach", {"$case": "BranchNode"}, "Branch", ins=[port("Condition")],
                          exec_in=True, exec_outs=[BRANCH_THEN, BRANCH_ELSE])
     g.link(farther, port("A > B"), out_of_reach, port("Condition"))
     g.nodes[out_of_reach].row_slots = (BRANCH_ELSE, BRANCH_THEN)
     g.then(check, out_of_reach, BRANCH_THEN)
     abort = g.add("abort", {"$case": "AbortNode"}, "Abort", ins=[port("Error Message")], exec_in=True)
-    # the message with the distance and the limit: Format with both lengths in a list
-    args = g.add(g.unique("empty list"), {"T": length, "$case": "EmptyListNode"}, "Empty List",
-                 outs=[port("List")], style="collapsed"), port("List")
-    for src in ((distance, port("Magnitude")), g.input(ins["Max Distance"], MAX_DISTANCE, optional=True)):
-        app = g.add(g.unique("append"), {"T": length, "$case": "AppendNode"}, "Append",
-                    ins=[port("List"), port("Item")], outs=[port("New List")], style="collapsed")
-        g.link(*args, app, port("List"))
-        g.link(*src, app, port("Item"))
-        args = app, port("New List")
-    message = g.add("message", {"T": length, "$case": "FormatStringNode"}, "Format",
-                    ins=[port("Format"), port("Arguments")], outs=[port("Result")])
-    g.set(message, port("Format"),
-          {"Value": f"{spec['target'][1]} cannot reach the destination: it would end up {{0}} from it, "
-                    f"more than the {MAX_DISTANCE} of {{1}}", "$case": "String"})
-    g.link(*args, message, port("Arguments"))
-    g.link(message, port("Result"), abort, port("Error Message"))
+    g.link(*reach_message(distance), abort, port("Error Message"))
     g.then(out_of_reach, abort, BRANCH_THEN)
     g.section = None
     g.nodes[end] = Node(end, None, "End", [out_id], [], True, [], "node", None)
@@ -885,11 +928,23 @@ def build_graph(spec):
     g.then(out_of_reach, end, BRANCH_ELSE)
     g.link(*g.var(pvid, pname), end, out_id)
 
-    frames = layout(g, start)
     description = (spec.get("description") or f"Moves {spec['target'][1]} to a pose with inverse kinematics.")
+    graph = _graph_json(g, start, outputs, variables)
+    return g, {
+        "Signature": {"Id": {"Guid": cap_id}, "Name": spec["name"], "Description": description,
+                      "Icon": {"Id": "Working"}, "Inputs": inputs, "Outputs": outputs,
+                      "InputSections": [], "OutputSections": []},
+        "Implementation": {"EndNodeIds": [{"Guid": end}], "GraphData": graph, "LocalFunctions": functions[:1],
+                           "IndicatorData": [], "ShowInButtonWheel": True},
+    }
+
+
+def _graph_json(g, start, outputs, variables):
+    """ScriptGraphAssetDataModel of the laid out graph."""
+    frames = layout(g, start)
     meta = [{"Node": {"Guid": n.id}, "Description": None, "Ypos": float(n.y * GRID),
              "Xpos": float((n.x + (n.width if n.style == "getter" else 0)) * GRID)} for n in g.nodes.values()]
-    graph = {
+    return {
         "Outputs": outputs,
         "LocalVariables": variables,
         "Nodes": [n.json for n in g.nodes.values() if n.json is not None],
@@ -907,13 +962,73 @@ def build_graph(spec):
         "OutputSections": [],
         "VariableSections": [],
     }
-    return g, {
-        "Signature": {"Id": {"Guid": cap_id}, "Name": spec["name"], "Description": description,
-                      "Icon": {"Id": "Working"}, "Inputs": inputs, "Outputs": outputs,
-                      "InputSections": [], "OutputSections": []},
-        "Implementation": {"EndNodeIds": [{"Guid": end}], "GraphData": graph, "LocalFunctions": functions[:1],
-                           "IndicatorData": [], "ShowInButtonWheel": True},
-    }
+
+
+def preview_section(g, spec, values, after, miss, has_limit, reach_message):
+    """The feedback graph's end: the joint values (per kind, as dictionaries) on a transparent copy
+    of Self, shown after the execution slot after (node, slot). With an attachment point as target
+    a first copy measures where the point ends up; farther than Max Distance from the Destination,
+    the shown copy is red and Report Error gives the capability's abort message. Returns the last
+    execution node."""
+    g.section = "Show the preview"
+
+    def preview(color):
+        create = g.add(g.unique("create preview"), {"$case": "CreatePreview"}, "Create Preview",
+                       ins=[port("Subject"), port("Color")], outs=[port("Preview")])
+        g.link(*g.input(port("Self"), "Self"), create, port("Subject"))
+        if color is not None:
+            g.link(*color, create, port("Color"))
+        states = g.add(g.unique("preview joints"), {"$case": "SetPreviewJointStates"}, "Set Preview Joint States",
+                       ins=[port("Preview")] + [port(DICT_VAR[k]) for k in ("REVOLUTE", "PRISMATIC", "BALL")],
+                       outs=[port("Result")])
+        g.link(create, port("Preview"), states, port("Preview"))
+        for kind, d in values.items():
+            g.link(*d, states, port(DICT_VAR[kind]))
+        return states, port("Result")
+
+    color = too_far = None
+    if spec["attachment_point"]:
+        point = g.add("preview point", {"$case": "GetPreviewAttachmentPointPose"}, "Get Preview Attachment Point Pose",
+                      ins=[port("Preview"), port("Attachment Point")], outs=[port("Pose")])
+        g.link(*preview(None), point, port("Preview"))
+        g.link(*g.attachment_point(*spec["target"]), point, port("Attachment Point"))
+        pose = g.add("self pose", {"$case": "ReadCurrentPoseNode"}, "Get Current Pose",
+                     ins=[port("Subject")], outs=[port("Pose"), port("Position"), port("Rotation")])
+        g.link(*g.input(port("Self"), "Self"), pose, port("Subject"))
+        rel = g.add("reached", {"TGlobal": atomic("GlobalPose"), "TLocal": atomic("LocalPose"),
+                                "$case": "RelativeToNode"}, "Relative To",
+                    ins=[port("Global"), port("Reference")], outs=[port("Local")])
+        g.link(point, port("Pose"), rel, port("Global"))
+        g.link(pose, port("Pose"), rel, port("Reference"))
+        distance, farther = miss((rel, port("Local")))
+        # without a Max Distance never too far (the Compare would read the empty input)
+        too_far = g.add("too far", {"T": atomic("Boolean"), "$case": "DeferredBranchNode"}, "Branch",
+                        ins=[port("Pick A"), port("A"), port("B")], outs=[port("Result")])
+        g.link(*has_limit(), too_far, port("Pick A"))
+        g.link(farther, port("A > B"), too_far, port("A"))
+        g.set(too_far, port("B"), {"Value": False, "$case": "Bool"}, atomic("Boolean"))
+        pick = g.add("color", {"T": atomic("Color"), "$case": "DeferredBranchNode"}, "Branch",
+                     ins=[port("Pick A"), port("A"), port("B")], outs=[port("Result")])
+        g.link(too_far, port("Result"), pick, port("Pick A"))
+        for name, case, slot in (("invalid", "InvalidPreviewColor", "A"), ("valid", "ValidPreviewColor", "B")):
+            c = g.add(f"{name} color", {"$case": case}, f"{name.title()} Preview Color", outs=[port("Color")],
+                      style="collapsed")
+            g.link(c, port("Color"), pick, port(slot))
+        color = (pick, port("Result"))
+    show = g.add("show preview", {"$case": "ShowPreview"}, "Show Preview", ins=[port("Preview")],
+                 exec_in=True, exec_outs=[SUCCESSOR])
+    g.link(*preview(color), show, port("Preview"))
+    g.then(after[0], show, after[1])
+    last = show
+    if too_far is not None:
+        report = g.add("report", {"$case": "ReportError"}, "Report Error", ins=[port("Message"), port("Condition")],
+                       exec_in=True, exec_outs=[SUCCESSOR])
+        g.link(*reach_message(distance), report, port("Message"))
+        g.link(too_far, port("Result"), report, port("Condition"))
+        g.then(show, report)
+        last = report
+    g.section = None
+    return last
 
 
 # ------------------------------------------------------------------ layout
@@ -1087,8 +1202,9 @@ def overlaps(g):
 class _Run:
     """Interprets one script graph (a capability or a local function)."""
 
-    def __init__(self, sim, graph, input_values, functions):
+    def __init__(self, sim, graph, input_values, functions, feedback=False):
         self.sim, self.g = sim, graph
+        self.feedback = feedback        # a feedback graph: a Capability Invocation runs the callee's
         self.input_values = input_values
         self.functions = functions
         self.nodes = {}
@@ -1227,6 +1343,26 @@ class _Run:
             return a + (b - a) * inp(node_id, LERP_T)
         if case in ("ReadCurrentRevoluteJointStateNode", "ReadCurrentPrismaticJointStateNode"):
             return sim.state[inp(node_id, "Joint")]
+        if case in ("ValidPreviewColor", "InvalidPreviewColor"):
+            return "valid" if case == "ValidPreviewColor" else "invalid"
+        if case == "CreatePreview":
+            return Preview(inp(node_id, "Subject"), inp(node_id, "Color", optional=True) or "valid", {})
+        if case == "SetPreviewJointStates":
+            preview = inp(node_id, "Preview")
+            states = dict(preview.states)
+            for name in DICT_VAR.values():
+                states.update(inp(node_id, name, optional=True) or {})
+            return Preview(preview.subject, preview.color, states)
+        if case == "EquipmentVariableDeferredGetter":
+            return sim.equipment_variables.get(n["VariableId"]["Guid"])
+        if case == "MakeGlobalNode":
+            return inp(node_id, "Parent") @ inp(node_id, "Local")
+        if case == "SetPreviewPose":
+            preview = inp(node_id, "Preview")
+            return Preview(preview.subject, preview.color, preview.states, inp(node_id, "Pose"))
+        if case == "GetPreviewAttachmentPointPose":
+            preview = inp(node_id, "Preview")
+            return sim.subject_pose @ sim.point_pose(inp(node_id, "Attachment Point"), preview.states)
         raise ValueError(f"cannot evaluate {case}")
 
     def run(self, node_id=None):
@@ -1251,6 +1387,11 @@ class _Run:
                 slot = BRANCH_THEN if inp(node_id, "Condition") else BRANCH_ELSE
             elif case == "AbortNode":
                 raise Aborted(inp(node_id, "Error Message"))
+            elif case == "ShowPreview":
+                sim.previews.append(inp(node_id, "Preview"))
+            elif case == "ReportError":
+                if inp(node_id, "Condition", optional=True) in (None, True):
+                    sim.errors.append(inp(node_id, "Message"))
             elif case == "GlobalMacro" and n["MacroId"] == LOOP_RANGE_MACRO:
                 first, last = inp(node_id, LOOP_FIRST), inp(node_id, LOOP_LAST)
                 include = inp(node_id, LOOP_INCLUDE_LAST, optional=True)
@@ -1280,7 +1421,8 @@ class _Run:
                         v = _fixed_value(i["DefaultValue"])
                     args[i["Id"]["Guid"]] = v
                 functions = {f["Id"]["Guid"]: f for f in cap["Implementation"].get("LocalFunctions") or []}
-                sub = _Run(sim, cap["Implementation"]["GraphData"], args, functions)
+                graph = cap["Implementation"]["FeedbackGraph"] if self.feedback else cap["Implementation"]
+                sub = _Run(sim, graph["GraphData"], args, functions, self.feedback)
                 sub.run()
                 for pid, v in sub.end_values.items():
                     self.outputs[(node_id, pid)] = v
@@ -1319,6 +1461,14 @@ def _fixed_value(v):
     raise ValueError(case)
 
 
+class Preview:
+    """A Create Preview value: the subject, its color ("valid", "invalid" or a color) and the
+    joint values it overrides {element id: value}; a pose when it stands elsewhere."""
+
+    def __init__(self, subject, color, states, pose=None):
+        self.subject, self.color, self.states, self.pose = subject, color, states, pose
+
+
 class _Sim:
     def __init__(self, model, state, subject_pose):
         self.joints, self.parents, self.fixed_parts = ik_solver.rig_from_model(model["HierarchyRoots"])
@@ -1328,6 +1478,8 @@ class _Sim:
         self.state = dict(state)
         self.subject_pose = np.eye(4) if subject_pose is None else subject_pose
         self.moves = {}
+        self.previews, self.errors = [], []         # what a feedback graph showed and reported
+        self.equipment_variables = {}               # equipment state variable id -> value
         self.capabilities = {c["Signature"]["Id"]["Guid"]: c for c in model.get("CustomCapabilities") or []}
 
     def base(self, first):
@@ -1337,13 +1489,15 @@ class _Sim:
             j = self.parents[j]
         return ik_solver.forward(above, [self.state[a.key] for a in above])[1][-1] if above else None
 
-    def point_pose(self, point):
-        """Current pose of an attachment point (element id) in the equipment."""
+    def point_pose(self, point, states=None):
+        """Current pose of an attachment point (element id) in the equipment; states: {element id:
+        value} that override the current ones (a preview's)."""
         offset, joint = self.fixed_parts[point] if point in self.fixed_parts else (np.eye(4), point)
         if joint is None:
             return offset
         chain = ik_solver.chain_to(self.joints, self.parents, joint)
-        return ik_solver.forward(chain, [self.state[c.key] for c in chain])[1][-1] @ offset
+        state = {**self.state, **(states or {})}
+        return ik_solver.forward(chain, [state[c.key] for c in chain])[1][-1] @ offset
 
 
 def simulate(capability, model, destination, state, duration=10.0, inputs=None, subject_pose=None):
@@ -1351,11 +1505,28 @@ def simulate(capability, model, destination, state, duration=10.0, inputs=None, 
     Move processes. destination: 4x4; state: {element id: current value (SI, 3x3 for ball)};
     inputs: {input name: value} overriding the defaults; subject_pose: the equipment's global pose.
     Only the nodes the generator writes are supported."""
-    sig = capability["Signature"]
     impl = capability["Implementation"]
+    sim = _Sim(model, state, subject_pose)
+    input_values = _input_values(capability["Signature"], destination, duration, inputs)
+    functions = {f["Id"]["Guid"]: f for f in impl.get("LocalFunctions") or []}
+    _Run(sim, impl["GraphData"], input_values, functions).run()
+    return sim.moves
+
+
+def simulate_feedback(capability, model, destination, state, duration=10.0, inputs=None, subject_pose=None):
+    """Runs a generated capability's feedback graph like dProB would while the user edits the
+    inputs (arguments as simulate()). Returns (previews shown, error messages reported)."""
+    impl = capability["Implementation"]
+    sim = _Sim(model, state, subject_pose)
+    input_values = _input_values(capability["Signature"], destination, duration, inputs)
+    functions = {f["Id"]["Guid"]: f for f in impl.get("LocalFunctions") or []}
+    _Run(sim, impl["FeedbackGraph"]["GraphData"], input_values, functions, feedback=True).run()
+    return sim.previews, sim.errors
+
+
+def _input_values(sig, destination, duration, inputs):
     given = {"Destination": destination, "Duration": duration, **(inputs or {})}
     input_values = {}
-    sim = _Sim(model, state, subject_pose)
     for i in sig["Inputs"]:
         name = i["Name"].get("Text")
         if i["Id"]["Guid"] == port("Self"):
@@ -1364,16 +1535,19 @@ def simulate(capability, model, destination, state, duration=10.0, inputs=None, 
             input_values[i["Id"]["Guid"]] = given[name]
         elif i.get("DefaultValue") is not None:
             input_values[i["Id"]["Guid"]] = _fixed_value(i["DefaultValue"])
-    functions = {f["Id"]["Guid"]: f for f in impl.get("LocalFunctions") or []}
-    _Run(sim, impl["GraphData"], input_values, functions).run()
-    return sim.moves
+    return input_values
 
 
-def simulate_type_capability(implementation, model, inputs, state, subject_pose=None):
+def simulate_type_capability(implementation, model, inputs, state, subject_pose=None, feedback=False,
+                             variables=None):
     """Runs an equipment type implementation (for example the Crane's Move Arm) that may invoke
-    the generated custom capabilities. inputs: {input slot id: value}. Returns the moves."""
+    the generated custom capabilities. inputs: {input slot id: value}; variables: {equipment state
+    variable id: value}. Returns the moves, with feedback (its feedback graph instead) (previews
+    shown, error messages reported)."""
     sim = _Sim(model, state, subject_pose)
+    sim.equipment_variables.update(variables or {})
     impl = implementation["Implementation"]
     functions = {f["Id"]["Guid"]: f for f in impl.get("LocalFunctions") or []}
-    _Run(sim, impl["GraphData"], inputs, functions).run()
-    return sim.moves
+    graph = impl["FeedbackGraph"] if feedback else impl
+    _Run(sim, graph["GraphData"], inputs, functions, feedback).run()
+    return (sim.previews, sim.errors) if feedback else sim.moves

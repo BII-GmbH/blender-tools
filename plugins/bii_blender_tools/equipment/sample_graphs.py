@@ -7,6 +7,7 @@ ports whose names are unknown are GUID constants. Positions are the editor posit
 sample (pixels).
 """
 
+import copy
 import math
 import uuid
 
@@ -20,6 +21,11 @@ PROCESSES_OUTPUT = "e11ed511-9104-51d8-be5c-fdf6acd9f01b"     # the Crane capabi
 PARENT_OUT = "36e09047-dcf7-53cc-aa7e-303d24aaf2b3"           # Get Attached Parent: has a parent
 BRANCH_FALSE = "aab46f1a-8265-57f1-8c49-64546422c547"         # Branch: condition false
 HOOK_OFFSET = "fe6d9670-99dc-5d31-b56a-d967fc3bd2ce"          # Lift's input Hook offset
+
+# a feedback graph's only output: optional Boolean, invalid when false
+IS_VALID_OUTPUT = [{"Id": {"Guid": str(uuid.uuid5(ISO_OID, "FeedbackGraph_IsValid"))},
+                    "Name": {"LocalizationKey": "BII.ScriptableTemplates.FeedbackGraph.IsValid", "$case": "Localized"},
+                    "Type": {"Type": "Boolean", "$case": "Atomic"}, "Description": None, "IsOptional": True}]
 
 # equipment state variables: id, name, type
 CARGO = ("294fea15-6192-40db-a53d-aaeb2115b8bf", "Current Cargo", "Subject")
@@ -333,6 +339,72 @@ def deliver():
     g.set('detach_from_subject', 'Duration', _unit('Duration', 0.001))
     graph = g.json(_PROCESSES)
     return _implementation(DELIVER, g, graph)
+
+
+def feedback_graph(implementation, name):
+    """A feedback graph (FeedbackGraphAssetDataModel) for an implementation that moves by invoking a
+    capability (Move Arm, or the hook's IK capability): its nodes up to the Capability Invocation,
+    which in a feedback graph runs the callee's feedback graph, and its Abort nodes as Report Error.
+    What comes after the invocation (attach, detach, the state variables) is left out: a feedback
+    graph changes nothing. name: makes the node ids (UUIDv5 of the old ids)."""
+    g = implementation["GraphData"]
+    ns = uuid.uuid5(ISO_OID, "bii tools feedback " + name)
+    old_end = implementation["EndNodeIds"][0]["Guid"]
+    end = str(uuid.uuid5(ns, "end"))
+
+    def new(nid):
+        return end if nid == old_end else str(uuid.uuid5(ns, nid))
+
+    bodies = {n.get("Node", n)["Id"]["Guid"]: n for n in g["Nodes"]}
+    start = g["FirstNodeId"]["Guid"]
+    succ = port("Successor")
+    stops = ("CapabilityInvocation", "AbortNode")
+    execs, kept, todo = [], {start}, [start]
+    while todo:
+        nid = todo.pop()
+        if nid != start and bodies[nid].get("Node", bodies[nid])["$case"] in stops:
+            execs.append({"FromNode": _id(new(nid)), "SuccessionSlotId": _id(succ), "ToNode": _id(end)})
+            continue
+        for c in g["ExecutionConnections"]:
+            if c["FromNode"]["Guid"] == nid:
+                to = c["ToNode"]["Guid"]
+                execs.append({"FromNode": _id(new(nid)), "SuccessionSlotId": c["SuccessionSlotId"], "ToNode": _id(new(to))})
+                if to != old_end and to not in kept:
+                    kept.add(to)
+                    todo.append(to)
+    # the data providers of the kept nodes
+    grown = True
+    while grown:
+        providers = {c["FromNode"]["Guid"] for c in g["DataConnections"] if c["ToNode"]["Guid"] in kept}
+        grown = not providers <= kept
+        kept |= providers
+    aborts = {nid for nid in kept if nid != start and bodies[nid].get("Node", bodies[nid])["$case"] == "AbortNode"}
+
+    def slot(nid, sid):
+        return _id(port("Message")) if nid in aborts and sid == port("Error Message") else _id(sid)
+
+    nodes = []
+    for nid, n in bodies.items():
+        if nid not in kept:
+            continue
+        n = copy.deepcopy(n)
+        body = n.get("Node", n)
+        body["Id"] = _id(new(nid))
+        if nid in aborts:
+            body["$case"] = "ReportError"
+        nodes.append(n)
+    data = [{"FromNode": _id(new(c["FromNode"]["Guid"])), "OutputSlotId": c["OutputSlotId"],
+             "ToNode": _id(new(c["ToNode"]["Guid"])), "InputSlotId": slot(c["ToNode"]["Guid"], c["InputSlotId"]["Guid"])}
+            for c in g["DataConnections"] if c["ToNode"]["Guid"] in kept]
+    fixed = [{"Node": _id(new(f["Node"]["Guid"])), "InputSlotId": slot(f["Node"]["Guid"], f["InputSlotId"]["Guid"]),
+              "Value": f["Value"]} for f in g["FixedInputs"] if f["Node"]["Guid"] in kept]
+    meta = [{**m, "Node": _id(new(m["Node"]["Guid"]))} for m in g["EditorMetadata"] if m["Node"]["Guid"] in kept]
+    x = max((m["Xpos"] for m in meta), default=0.0) + 400.0
+    meta.append({"Node": _id(end), "Description": None, "Xpos": x, "Ypos": meta[0]["Ypos"] if meta else 0.0})
+    graph = {**g, "Outputs": IS_VALID_OUTPUT, "Nodes": nodes, "Frames": [], "FirstNodeId": _id(new(start)),
+             "ExecutionConnections": execs, "DataConnections": data, "FixedInputs": fixed, "EditorMetadata": meta,
+             "InputPortTypeConstraints": [c for c in g["InputPortTypeConstraints"] if c["Node"]["Guid"] in kept]}
+    return {"GraphData": graph, "EndNodeIds": [_id(end)]}
 
 
 def rotate_joint():

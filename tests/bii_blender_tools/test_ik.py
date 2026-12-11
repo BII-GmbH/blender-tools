@@ -1099,3 +1099,104 @@ class IkRootProblemTest(IkTestCase):
         self.assertFalse([p for p in rig.problems(root) if "root joint" in p])
         bpy.data.objects["HookPoint"].bii_rig.ik_root = bpy.data.objects["Cab"]
         self.assertFalse([p for p in rig.problems(root) if "root joint" in p])
+
+
+class FeedbackGraphTest(IkTestCase):
+    """The feedback graphs dProB runs while the user edits a capability's inputs in the planner."""
+
+    def _export(self, **ik):
+        root = truck_crane()
+        rig.set_ik_target("HookPoint", orientation_weight=0.001, **ik)
+        rig.export(root, self.path)
+        model = dequip_format.read(self.path).model
+        ids = {e["Name"]: e["Id"] for e in dequip_format.walk(model["HierarchyRoots"])}
+        setup = ik_chain.Setup("HookPoint")
+        state = {k: 0.0 for k in ik_solver.rig_from_model(model["HierarchyRoots"])[0]}
+        for name, v in setup.start_values.items():
+            state[ids[name]] = v
+        return model, ids, setup, state
+
+    def test_preview_shows_the_moves(self):
+        model, ids, setup, state = self._export()
+        cap = model["CustomCapabilities"][0]
+        graph = cap["Implementation"]["FeedbackGraph"]["GraphData"]
+        cases = [n.get("Node", n)["$case"] for n in graph["Nodes"]]
+        for case in ("MoveRevoluteJointNode", "MovePrismaticJointNode", "LocalFunction", "AbortNode"):
+            self.assertNotIn(case, cases)
+        self.assertEqual(graph["Outputs"], ik_capability.IS_VALID_OUTPUT)
+        dest = setup.destination(np.array(Matrix.Translation((1, -3, 8))))
+        moves = ik_capability.simulate(cap, model, dest, state)
+        previews, errors = ik_capability.simulate_feedback(cap, model, dest, state)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(previews), 1)
+        self.assertEqual((previews[0].subject, previews[0].color), ("self", "valid"))
+        self.assertEqual(set(previews[0].states), set(moves))
+        for joint, value in moves.items():
+            self.assertAlmostEqual(previews[0].states[joint], value, places=9)
+
+    def test_preview_out_of_reach_is_red_with_the_abort_message(self):
+        model, ids, setup, state = self._export(max_distance=0.3)
+        cap = model["CustomCapabilities"][0]
+        far = setup.destination(np.array(Matrix.Translation((0, 300, 2))))
+        with self.assertRaises(ik_capability.Aborted) as aborted:
+            ik_capability.simulate(cap, model, far, state)
+        previews, errors = ik_capability.simulate_feedback(cap, model, far, state)
+        self.assertEqual(errors, [str(aborted.exception)])
+        self.assertEqual([p.color for p in previews], ["invalid"])
+        near = setup.destination(np.array(Matrix.Translation((1, -3, 8))))
+        previews, errors = ik_capability.simulate_feedback(cap, model, near, state)
+        self.assertEqual((errors, [p.color for p in previews]), ([], ["valid"]))
+        # without a Max Distance never too far
+        previews, errors = ik_capability.simulate_feedback(cap, model, far, state, inputs={"Max Distance": None})
+        self.assertEqual((errors, [p.color for p in previews]), ([], ["valid"]))
+
+    def test_crane_shows_the_cargo_at_the_destination(self):
+        from bii_blender_tools.equipment import crane_type, sample_graphs
+        root = truck_crane()
+        rig.set_crane_hook(root, "HookPoint")
+        rig.preview(root, {"Boom": 20, "Tele": 3, "Hook": 4})
+        rig.export(root, self.path)
+        model = dequip_format.read(self.path).model
+        ids = {e["Name"]: e["Id"] for e in dequip_format.walk(model["HierarchyRoots"])}
+        impls = {i["CapabilityId"]["Guid"]: i for i in model["EquipmentTypeImplementations"][0]["Implementations"]}
+        setup = ik_chain.Setup("HookPoint")
+        state = {k: 0.0 for k in ik_solver.rig_from_model(model["HierarchyRoots"])[0]}
+        for name, v in setup.start_values.items():
+            state[ids[name]] = v
+        place = np.eye(4)
+        place[:3, 3] = (100.0, 0.0, -20.0)
+        target = place @ np.array([[1, 0, 0, 1.0], [0, 1, 0, 2.0], [0, 0, 1, -7.0], [0, 0, 0, 1]])
+        inputs = {ik_capability.port("Self"): "self", ik_capability.port("Destination"): target,
+                  ik_capability.port("Duration"): 10.0}
+        offset = np.eye(4)
+        offset[:3, 3] = (0.0, 0.0, -1.5)
+        moves = ik_capability.simulate_type_capability(impls[crane_type.MOVE_ARM], model, inputs, state, place)
+        for variables, shown in (({}, ["self"]),
+                                 ({sample_graphs.CARGO[0]: "cargo", sample_graphs.CARGO_HOOK_OFFSET[0]: offset},
+                                  ["self", "cargo"])):
+            previews, errors = ik_capability.simulate_type_capability(
+                impls[crane_type.MOVE_ARM], model, inputs, state, place, feedback=True, variables=variables)
+            self.assertEqual(errors, [])
+            self.assertEqual([p.subject for p in previews], shown)
+            self.assertEqual(set(previews[0].states), set(moves))
+            for joint, value in moves.items():
+                self.assertAlmostEqual(previews[0].states[joint], value, places=9)
+        np.testing.assert_allclose(previews[1].pose, target @ offset, atol=1e-9)
+        # Lift and Deliver: their checks as Report Error, then Move Arm; nothing after it
+        for cap_id in (crane_type.LIFT, crane_type.DELIVER):
+            fb = impls[cap_id]["Implementation"]["FeedbackGraph"]
+            graph = fb["GraphData"]
+            cases = {n.get("Node", n)["Id"]["Guid"]: n.get("Node", n)["$case"] for n in graph["Nodes"]}
+            self.assertEqual(sorted(cases.values()).count("ReportError"), 1)
+            for case in ("AbortNode", "AttachToAttachmentPointNode", "DetachFromSubjectNode", "EquipmentVariableSetter"):
+                self.assertNotIn(case, cases.values())
+            end = fb["EndNodeIds"][0]["Guid"]
+            into_end = sorted(cases[c["FromNode"]["Guid"]] for c in graph["ExecutionConnections"]
+                              if c["ToNode"]["Guid"] == end)
+            self.assertEqual(into_end, ["CapabilityInvocation", "ReportError"])
+            report = next(k for k, v in cases.items() if v == "ReportError")
+            self.assertIn(ik_capability.port("Message"),
+                          [c["InputSlotId"]["Guid"] for c in graph["DataConnections"] if c["ToNode"]["Guid"] == report])
+            linked = {c["FromNode"]["Guid"] for c in graph["DataConnections"]} | {
+                c["ToNode"]["Guid"] for c in graph["DataConnections"]}
+            self.assertLessEqual(linked, set(cases) | {graph["FirstNodeId"]["Guid"]})

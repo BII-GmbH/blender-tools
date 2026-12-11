@@ -151,6 +151,10 @@ rig.set_crane_hook("Machine", "Load Point")                # anything that carri
   caller can still pass a limit. Set one when scripts must not move the machine for targets out
   of reach, for example 0.1 to 0.5 m. The Crane's Move Arm always passes one: the hook's, else
   0.5 m.
+- Every IK capability also gets a feedback graph: in dProB's planner the equipment shows as a
+  transparent copy at the computed pose while the user edits the inputs, red with the abort
+  message when an attachment point target would miss by more than Max Distance.
+  `ik_capability.simulate_feedback` runs it like `simulate` and returns the previews and errors.
 - A load point's frame should have the equipment's axes (`add_point` does that,
   `align_to_equipment` fixes an existing one): then a destination rotation with dProB's up as up
   is one a hanging hook can take. `problems` warns otherwise.
@@ -163,6 +167,8 @@ rig.set_crane_hook("Machine", "Load Point")                # anything that carri
   rotation the user gives it if the hook can turn: give it a swivel). It aligns a fixed hook
   point with the equipment's axes. Cargo out of reach makes Lift and Deliver abort with an
   error (Max Distance, see above), so Lift never attaches cargo the hook did not reach.
+  In the planner, Move Arm, Lift and Deliver show the crane at the computed pose, and Move Arm
+  and Deliver also the carried cargo at the destination.
   dProB treats anything as a crane that moves cargo with IK: mobile and tower cranes, excavators,
   loader arms, gantries. Ask the user whether they want it.
 
