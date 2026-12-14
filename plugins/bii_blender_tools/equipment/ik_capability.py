@@ -25,6 +25,10 @@ Joint States, Show Preview) instead of moving the joints. With a Max Distance an
 point as target it reads where the point ends up in that copy (Get Preview Attachment Point
 Pose): farther than Max Distance from the Destination, the copy is red and Report Error shows the
 message the capability would abort with. A joint as target has no such check in the preview.
+While the user drags (Are Inputs Settled false) the feedback graph solves faster and rougher: a
+fifth of the passes and half the iterations per pass with couplings (more passes help less than
+more iterations), a quarter of the iterations without. Once the inputs rest, dProB runs it again
+with the capability's own values, so the preview ends up where the capability will move.
 
 The graph follows dProB's built-in Crane "Move Arm": the Inverse Kinematics node computes the
 joint values. When joints of the rig follow others or hold their value (Drive), the IK node cannot
@@ -658,6 +662,20 @@ def build_graph(spec, feedback=False):
         then(c)
         return c, port("Output")
 
+    def while_dragging(name, rough):
+        """The Int input name; in the feedback graph rough instead while the inputs move."""
+        value = g.input(ins[name], name)
+        if not feedback:
+            return value
+        settled = g.add(g.unique("settled"), {"$case": "AreInputsSettled"}, "Are Inputs Settled",
+                        outs=[port("Settled")], style="collapsed")
+        pick = g.add(g.unique(f"rough {name}"), {"T": atomic("Int"), "$case": "DeferredBranchNode"}, "Branch",
+                     ins=[port("Pick A"), port("A"), port("B")], outs=[port("Result")])
+        g.link(settled, port("Settled"), pick, port("Pick A"))
+        g.link(*value, pick, port("A"))
+        g.set(pick, port("B"), {"Value": int(rough), "$case": "Int"}, atomic("Int"))
+        return pick, port("Result")
+
     g.section = "Turn towards the target" if spec.get("aim") else None
     turned = turned_rotation()
     g.section = None
@@ -670,7 +688,8 @@ def build_graph(spec, feedback=False):
         g.link(*destination_of_end_joint(), n, port("Destination"))
         if spec["root"] is not None:
             g.link(*g.joint(*spec["root"]), n, port("Root Joint"))
-        g.link(*g.input(ins["Iterations"], "Iterations"), n, port("Iterations"))
+        g.link(*while_dragging("Iterations", max(1, math.ceil(spec["iterations"] / (2 if coupled else 4)))),
+               n, port("Iterations"))
         g.link(*g.input(ins["Orientation Weight"], "Orientation Weight"), n, port("Orientation Weight"))
         return n
 
@@ -690,7 +709,7 @@ def build_graph(spec, feedback=False):
                      ins=[LOOP_FIRST, LOOP_LAST, LOOP_INCLUDE_LAST], outs=[port("Index")], exec_in=True,
                      exec_outs=[LOOP_BODY, LOOP_DONE], atomic_node=False)
         g.set(loop, LOOP_FIRST, {"Value": 0, "$case": "Int"})
-        g.link(*g.input(ins["Passes"], "Passes"), loop, LOOP_LAST)
+        g.link(*while_dragging("Passes", max(1, math.ceil(spec["loops"] / 5))), loop, LOOP_LAST)
         g.set(loop, LOOP_INCLUDE_LAST, {"Value": False, "$case": "Bool"})
         then(loop)
         g.section = "IK pass"
@@ -1343,6 +1362,8 @@ class _Run:
             return a + (b - a) * inp(node_id, LERP_T)
         if case in ("ReadCurrentRevoluteJointStateNode", "ReadCurrentPrismaticJointStateNode"):
             return sim.state[inp(node_id, "Joint")]
+        if case == "AreInputsSettled":
+            return sim.inputs_settled
         if case in ("ValidPreviewColor", "InvalidPreviewColor"):
             return "valid" if case == "ValidPreviewColor" else "invalid"
         if case == "CreatePreview":
@@ -1480,6 +1501,7 @@ class _Sim:
         self.moves = {}
         self.previews, self.errors = [], []         # what a feedback graph showed and reported
         self.equipment_variables = {}               # equipment state variable id -> value
+        self.inputs_settled = True                  # what Are Inputs Settled returns
         self.capabilities = {c["Signature"]["Id"]["Guid"]: c for c in model.get("CustomCapabilities") or []}
 
     def base(self, first):
@@ -1513,11 +1535,14 @@ def simulate(capability, model, destination, state, duration=10.0, inputs=None, 
     return sim.moves
 
 
-def simulate_feedback(capability, model, destination, state, duration=10.0, inputs=None, subject_pose=None):
+def simulate_feedback(capability, model, destination, state, duration=10.0, inputs=None, subject_pose=None,
+                      inputs_settled=True):
     """Runs a generated capability's feedback graph like dProB would while the user edits the
-    inputs (arguments as simulate()). Returns (previews shown, error messages reported)."""
+    inputs (arguments as simulate(); inputs_settled False: during a drag). Returns (previews
+    shown, error messages reported)."""
     impl = capability["Implementation"]
     sim = _Sim(model, state, subject_pose)
+    sim.inputs_settled = inputs_settled
     input_values = _input_values(capability["Signature"], destination, duration, inputs)
     functions = {f["Id"]["Guid"]: f for f in impl.get("LocalFunctions") or []}
     _Run(sim, impl["FeedbackGraph"]["GraphData"], input_values, functions, feedback=True).run()

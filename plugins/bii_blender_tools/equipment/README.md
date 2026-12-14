@@ -46,6 +46,8 @@ For every IK part the export writes a custom capability (inputs Self, Destinatio
 
 Each capability also gets a feedback graph, which dProB runs while the user edits the capability's inputs in the planner. Versions of dProB without feedback graphs ignore it. It computes the same joint values and shows them on a transparent copy of the equipment (Create Preview, Set Preview Joint States, Show Preview) instead of moving the joints. When the target is an attachment point and Max Distance has a value, it reads where the point ends up in that copy (Get Preview Attachment Point Pose). If that is farther than Max Distance from the Destination, the copy is red and Report Error shows the message the capability would abort with. A joint as target has no reach check in the preview.
 
+While the user drags a gizmo (Are Inputs Settled is false), the feedback graph solves faster and rougher, so the copy keeps up: with couplings a fifth of the Passes and half the Iterations (fewer passes cost less precision than fewer iterations), without couplings a quarter of the Iterations. Once the inputs rest, dProB runs it again with the capability's own values, and the copy moves to where the capability will move the equipment.
+
 - The capability id stays the same over exports.
 - Followers keep their relation during the movement too, as all joints move linearly over the same duration.
 - The coupling exists only in these capabilities. Another script that moves the leader alone does not move its followers.

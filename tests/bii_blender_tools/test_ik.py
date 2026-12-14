@@ -1134,6 +1134,31 @@ class FeedbackGraphTest(IkTestCase):
         for joint, value in moves.items():
             self.assertAlmostEqual(previews[0].states[joint], value, places=9)
 
+    def test_preview_while_dragging_solves_rougher_and_settles_exact(self):
+        model, ids, setup, state = self._export(iterations=100, loops=10)
+        cap = model["CustomCapabilities"][0]
+        dest = setup.destination(np.array(Matrix.Translation((1, -3, 8))))
+        moves = ik_capability.simulate(cap, model, dest, state)
+        calls = []
+        solve = ik_solver.solve
+
+        def recording(chain, target, initial, iterations, *args, **kwargs):
+            calls.append(iterations)
+            return solve(chain, target, initial, iterations, *args, **kwargs)
+
+        ik_solver.solve = recording
+        try:
+            dragging, _ = ik_capability.simulate_feedback(cap, model, dest, state, inputs_settled=False)
+            dragging_calls, calls[:] = list(calls), []
+            settled, _ = ik_capability.simulate_feedback(cap, model, dest, state, inputs_settled=True)
+        finally:
+            ik_solver.solve = solve
+        self.assertEqual(dragging_calls, [50, 50])     # a fifth of the passes, half the iterations
+        self.assertEqual(calls, [100] * 10)
+        for joint, value in moves.items():
+            self.assertAlmostEqual(settled[0].states[joint], value, places=9)
+        self.assertNotEqual(dragging[0].states, settled[0].states)
+
     def test_preview_out_of_reach_is_red_with_the_abort_message(self):
         model, ids, setup, state = self._export(max_distance=0.3)
         cap = model["CustomCapabilities"][0]
