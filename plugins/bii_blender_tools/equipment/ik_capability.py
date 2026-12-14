@@ -31,7 +31,7 @@ telescopes that follow each other: 25 x 10 missed by at most 0.09 m, 50 x 4 by u
 passes set the followers and matter more; targets behind the crane need no extra passes, as the
 slewing starts turned towards them). Once the inputs rest, dProB runs it again with the inputs as
 they are, so the preview ends up where the capability will move, and shows Path Previews more
-copies along the way, at half the alpha.
+copies along the way, at PATH_ALPHA of its alpha.
 
 Both graphs call the capability's local function Solve IK, which holds the IK itself: start
 values, the IK passes and the following joints. It takes the Destination relative to the
@@ -328,6 +328,7 @@ def _input_port(port_id, name, type_, description=None, localized=False, default
 SOLVE_INPUTS = ("Destination", "Iterations", "Orientation Weight", "Start Away from Limits", "Position Only",
                 "Passes")
 ROUGH_ITERATIONS = 0.25       # share of the Iterations the feedback graph solves with while the user drags
+PATH_ALPHA = 0.3              # alpha of the path previews, as a share of the preview's
 
 
 def solve_function_ids(cap_id):
@@ -1137,7 +1138,7 @@ def preview_section(g, spec, values, after, miss, has_limit, reach_message):
 
 def path_previews(g, spec, values, color, after, count):
     """Once the inputs rest, count transparent copies of Self along the way the joints will move,
-    evenly between the current values and values (per kind), at half the alpha of color (None:
+    evenly between the current values and values (per kind), at PATH_ALPHA of the alpha of color (None:
     the valid color). The joints move in step, as the capability's processes over one Duration,
     unlimited revolute joints the short way round, as Rotate Joint turns them; ball joints show
     their end value. Returns the execution exits [(node, slot)]."""
@@ -1236,14 +1237,14 @@ def path_previews(g, spec, values, color, after, count):
     unpack = g.add("path color", {"$case": "UnpackColorRGBANode"}, "Unpack Color (RGBA)", ins=[port("Color")],
                    outs=[port(c) for c in "RGBA"])
     g.link(*color, unpack, port("Color"))
-    half = g.binary("MulNode", "Multiply", dbl, dbl, dbl)
-    g.link(unpack, port("A"), half, port("A"))
-    g.set(half, port("B"), {"Value": 0.5, "$case": "Double"}, dbl)
-    pack = g.add("path half alpha", {"$case": "PackColorRGBANode"}, "Pack Color (RGBA)",
+    faded = g.binary("MulNode", "Multiply", dbl, dbl, dbl)
+    g.link(unpack, port("A"), faded, port("A"))
+    g.set(faded, port("B"), {"Value": PATH_ALPHA, "$case": "Double"}, dbl)
+    pack = g.add("path faded alpha", {"$case": "PackColorRGBANode"}, "Pack Color (RGBA)",
                  ins=[port(c) for c in "RGBA"], outs=[port("Color")])
     for c in "RGB":
         g.link(unpack, port(c), pack, port(c))
-    g.link(half, port("Result"), pack, port("A"))
+    g.link(faded, port("Result"), pack, port("A"))
     create = g.add("create path preview", {"$case": "CreatePreview"}, "Create Preview",
                    ins=[port("Subject"), port("Color")], outs=[port("Preview")])
     g.link(*g.input(port("Self"), "Self"), create, port("Subject"))
@@ -1580,7 +1581,7 @@ class _Run:
             return float(inp(node_id, "Integer"))
         if case == "CeilNode":
             return math.ceil(inp(node_id, "Decimal"))
-        if case == "UnpackColorRGBANode":      # colors are names here, with an alpha: "valid 0.5"
+        if case == "UnpackColorRGBANode":      # colors are names here, with an alpha: "valid 0.3"
             name, _, alpha = inp(node_id, "Color").partition(" ")
             return float(alpha or 1.0) if out_port == port("A") else name
         if case == "PackColorRGBANode":

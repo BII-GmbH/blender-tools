@@ -534,7 +534,7 @@ def set_ik_target(obj, enabled=True, name=None, root_joint="keep", iterations=No
     moving when the part would end up farther than this from the Destination (out of reach).
     None: no limit by default (a caller can still pass one; the Crane's Move Arm always passes
     the hook's limit, else 0.5 m). "keep": unchanged.
-    path_previews: intermediate previews along the path that dProB shows at half the transparency
+    path_previews: intermediate previews along the path that dProB shows at 30 % of the preview's alpha
     once the inputs rest (default 2, 0: none).
     """
     o = _obj(obj)

@@ -625,8 +625,8 @@ class BiiRigSettings(bpy.types.PropertyGroup):
                     "the followers are set); one pass without")
     ik_path_previews: bpy.props.IntProperty(
         name="Path Previews", default=2, min=0, max=20,
-        description="Intermediate previews along the way the joints move, which dProB shows at half "
-                    "the transparency once the user stops editing the inputs (0: none)")
+        description="Intermediate previews along the way the joints move, which dProB shows at 30 % "
+                    "of the preview's alpha once the user stops editing the inputs (0: none)")
     ik_seed_margin: bpy.props.FloatProperty(
         name="Start Away from Limits", default=0.1, min=0.0, max=0.45, subtype="FACTOR",
         description="The IK starts with every limited joint of the chain at least this share of its "

@@ -1198,7 +1198,7 @@ class FeedbackGraphTest(IkTestCase):
 
     def test_path_previews_follow_the_moves_once_settled(self):
         """Once the inputs rest, copies at a third and two thirds of the way the processes move
-        the joints, at half the alpha; an unlimited joint the short way round, as Rotate Joint
+        the joints, at 30 % of its alpha; an unlimited joint the short way round, as Rotate Joint
         turns it, even when the IK returns its value a full turn away."""
         model, ids, setup, state = self._export(path_previews=2)
         cap = model["CustomCapabilities"][0]
@@ -1218,7 +1218,7 @@ class FeedbackGraphTest(IkTestCase):
             ik_solver.solve = solve
         self.assertEqual(errors, [])
         self.assertGreater(abs(settled[0].states[cab] - moves[cab]), 6)       # the IK's value, turns away
-        self.assertEqual([p.color for p in settled], ["valid", "valid 0.5", "valid 0.5"])
+        self.assertEqual([p.color for p in settled], ["valid", "valid 0.3", "valid 0.3"])
         self.assertEqual([p.color for p in dragging], ["valid"])
         for i, preview in enumerate(settled[1:], 1):
             self.assertEqual(set(preview.states), set(moves))
