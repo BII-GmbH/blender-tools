@@ -60,6 +60,11 @@ def truck_crane():
     return root
 
 
+def solve_graph(cap):
+    """GraphData of a generated IK capability's Solve IK function."""
+    return next(f for f in cap["Implementation"]["LocalFunctions"] if f["Name"] == "Solve IK")["GraphData"]
+
+
 class IkTestCase(unittest.TestCase):
     def setUp(self):
         bpy.ops.wm.read_homefile(use_empty=True)
@@ -245,9 +250,9 @@ class CapabilityTest(IkTestCase):
         for c in g["ExecutionConnections"]:
             self.assertIn(c["FromNode"]["Guid"], node_ids)
             self.assertIn(c["ToNode"]["Guid"], node_ids)
-        cases = [(n.get("Node", n))["$case"] for n in g["Nodes"]]
-        self.assertIn("InverseKinematicsNode", cases)
-        self.assertIn(ik_capability.LOOP_RANGE_MACRO, [n.get("MacroId") for n in g["Nodes"]])  # coupling loop
+        solve = solve_graph(caps[0])
+        self.assertIn("InverseKinematicsNode", [(n.get("Node", n))["$case"] for n in solve["Nodes"]])
+        self.assertIn(ik_capability.LOOP_RANGE_MACRO, [n.get("MacroId") for n in solve["Nodes"]])  # coupling loop
         # joint getters use the element id with bit 0 flipped
         ids = {e["Name"]: e["Id"] for e in dequip_format.walk(model["HierarchyRoots"])}
         getters = {n["CachedJointName"]: n["JointId"] for n in g["Nodes"] if n.get("$case") == "JointGetter"}
@@ -394,7 +399,7 @@ class SeedTest(IkTestCase):
         rig.export(root, self.path)
         model = dequip_format.read(self.path).model
         cap = model["CustomCapabilities"][0]
-        macros = [n.get("MacroId") for n in cap["Implementation"]["GraphData"]["Nodes"]]
+        macros = [n.get("MacroId") for n in solve_graph(cap)["Nodes"]]
         self.assertIn(ik_capability.CLAMP_MACRO, macros)
         setup = ik_chain.Setup("HookPoint")
         dest = setup.destination(np.array(Matrix.Translation((0, -2, 1))))
@@ -417,18 +422,36 @@ class GraphFormTest(IkTestCase):
     def test_rig_values_come_from_nodes(self):
         """Limits and the attachment point's offset are read in the graph, not written as numbers."""
         cap = ik_capability.build(self.spec())
-        g = cap["Implementation"]["GraphData"]
-        cases = [(n.get("Node", n))["$case"] for n in g["Nodes"]]
+        solve = next(f for f in cap["Implementation"]["LocalFunctions"] if f["Name"] == "Solve IK")
+        nodes = cap["Implementation"]["GraphData"]["Nodes"] + solve["GraphData"]["Nodes"]
+        fixed = cap["Implementation"]["GraphData"]["FixedInputs"] + solve["GraphData"]["FixedInputs"]
+        cases = [(n.get("Node", n))["$case"] for n in nodes]
         for case in ("GetRevoluteJointConstraintsNode", "GetPrismaticJointConstraintsNode",
                      "AttachmentPointGetLocalPoseNode", "InvertNode"):
             self.assertIn(case, cases)
-        fixed_cases = {f["Value"]["$case"] for f in g["FixedInputs"]}
+        fixed_cases = {f["Value"]["$case"] for f in fixed}
         self.assertNotIn("LocalPose", fixed_cases)
         # numbers left: loop settings, and the coupling factor (Reversal follows Boom x 1)
-        units = [f for f in g["FixedInputs"] if f["Value"]["$case"] == "ValueWithUnit"]
+        units = [f for f in fixed if f["Value"]["$case"] == "ValueWithUnit"]
         self.assertEqual(units, [])
-        doubles = [f["Value"]["Value"] for f in g["FixedInputs"] if f["Value"]["$case"] == "Double"]
+        doubles = [f["Value"]["Value"] for f in fixed if f["Value"]["$case"] == "Double"]
         self.assertEqual(doubles, [1.0])
+
+    def test_ik_is_solved_in_one_function_both_graphs_call(self):
+        cap = ik_capability.build(self.spec())
+        impl = cap["Implementation"]
+        solve = next(f for f in impl["LocalFunctions"] if f["Name"] == "Solve IK")
+
+        def cases(graph):
+            return [(n.get("Node", n))["$case"] for n in graph["Nodes"]]
+
+        def calls(graph):
+            return [n["FunctionId"]["Guid"] for n in graph["Nodes"] if n.get("$case") == "LocalFunction"]
+
+        self.assertEqual(cases(solve["GraphData"]).count("InverseKinematicsNode"), 1)
+        for graph in (impl["GraphData"], impl["FeedbackGraph"]["GraphData"]):
+            self.assertNotIn("InverseKinematicsNode", cases(graph))
+            self.assertEqual(calls(graph).count(solve["Id"]["Guid"]), 1)
 
     def test_layout_has_no_overlaps(self):
         spec = self.spec()
@@ -437,19 +460,22 @@ class GraphFormTest(IkTestCase):
                 self._check_layout({**spec, "global_destination": global_destination})
 
     def _check_layout(self, spec):
-        g, cap = ik_capability.build_graph(spec)
-        self.assertEqual(ik_capability.overlaps(g), [])
-        meta = cap["Implementation"]["GraphData"]["EditorMetadata"]
-        self.assertEqual(len(meta), len(g.nodes))
-        # execution flows left to right on its row
-        xs = {m["Node"]["Guid"]: m["Xpos"] for m in meta}
-        for c in cap["Implementation"]["GraphData"]["ExecutionConnections"]:
-            if c["SuccessionSlotId"]["Guid"] != ik_capability.LOOP_DONE:
-                self.assertLess(xs[c["FromNode"]["Guid"]], xs[c["ToNode"]["Guid"]])
-        # data flows left to right
-        for c in cap["Implementation"]["GraphData"]["DataConnections"]:
-            self.assertLess(xs[c["FromNode"]["Guid"]], xs[c["ToNode"]["Guid"]] + 1e-6)
-        self.assertTrue(cap["Implementation"]["GraphData"]["Frames"])
+        for mode in ("capability", "solve", "feedback"):
+            with self.subTest(mode=mode):
+                g, built = ik_capability.build_graph({**spec, "path_previews": 2}, mode=mode)
+                graph = built["Implementation"]["GraphData"] if mode == "capability" else built["GraphData"]
+                self.assertEqual(ik_capability.overlaps(g), [])
+                meta = graph["EditorMetadata"]
+                self.assertEqual(len(meta), len(g.nodes))
+                # execution flows left to right on its row
+                xs = {m["Node"]["Guid"]: m["Xpos"] for m in meta}
+                for c in graph["ExecutionConnections"]:
+                    if c["SuccessionSlotId"]["Guid"] != ik_capability.LOOP_DONE:
+                        self.assertLess(xs[c["FromNode"]["Guid"]], xs[c["ToNode"]["Guid"]])
+                # data flows left to right
+                for c in graph["DataConnections"]:
+                    self.assertLess(xs[c["FromNode"]["Guid"]], xs[c["ToNode"]["Guid"]] + 1e-6)
+                self.assertTrue(graph["Frames"])
 
 
 class TypeConstraintTest(IkTestCase):
@@ -461,13 +487,17 @@ class TypeConstraintTest(IkTestCase):
         rig.set_follow("Tele", [], offset=1.5)        # a constant: Add with two fixed inputs
         rig.set_ik_target("HookPoint", orientation_weight=0.001)
         rig.export(root, self.path)
-        g = dequip_format.read(self.path).model["CustomCapabilities"][0]["Implementation"]["GraphData"]
-        cases = {(n.get("Node", n))["Id"]["Guid"]: (n.get("Node", n))["$case"] for n in g["Nodes"]}
-        typed = {(c["Node"]["Guid"], c["InputSlotId"]["Guid"]): c["Type"] for c in g["InputPortTypeConstraints"]}
-        generic = [f for f in g["FixedInputs"] if cases[f["Node"]["Guid"]] in ("MulNode", "AddNode")]
+        impl = dequip_format.read(self.path).model["CustomCapabilities"][0]["Implementation"]
+        generic = []
+        ours = [f["GraphData"] for f in impl["LocalFunctions"] if f["Name"] != "Rotate Joint"]   # dProB's sample
+        for g in [impl["GraphData"], impl["FeedbackGraph"]["GraphData"]] + ours:
+            cases = {(n.get("Node", n))["Id"]["Guid"]: (n.get("Node", n))["$case"] for n in g["Nodes"]}
+            typed = {(c["Node"]["Guid"], c["InputSlotId"]["Guid"]): c["Type"] for c in g["InputPortTypeConstraints"]}
+            for f in g["FixedInputs"]:
+                if cases[f["Node"]["Guid"]] in ("MulNode", "AddNode"):
+                    generic.append(f)
+                    self.assertIn((f["Node"]["Guid"], f["InputSlotId"]["Guid"]), typed)
         self.assertTrue(generic)
-        for f in generic:
-            self.assertIn((f["Node"]["Guid"], f["InputSlotId"]["Guid"]), typed)
         self.assertIn({"Type": "Double", "$case": "Atomic"}, list(typed.values()))
 
 
@@ -512,8 +542,10 @@ class DestinationTest(IkTestCase):
         macros = [n.get("MacroId") for n in g["Nodes"]]
         self.assertEqual(macros.count(ik_capability.FOR_EACH_DICT_MACRO), 2)   # revolute, prismatic
         cases = [(n.get("Node", n))["$case"] for n in g["Nodes"]]
-        self.assertEqual(cases.count("LocalFunction") + cases.count("MovePrismaticJointNode"), 2)
-        self.assertEqual([f["Name"] for f in cap["Implementation"]["LocalFunctions"]], ["Rotate Joint"])
+        rotate = [n for n in g["Nodes"] if n.get("$case") == "LocalFunction"
+                  and n["FunctionId"]["Guid"] == ik_capability.ROTATE_JOINT["Id"]["Guid"]]
+        self.assertEqual(len(rotate) + cases.count("MovePrismaticJointNode"), 2)
+        self.assertEqual([f["Name"] for f in cap["Implementation"]["LocalFunctions"]], ["Solve IK", "Rotate Joint"])
         ids = {e["Name"]: e["Id"] for e in dequip_format.walk(model["HierarchyRoots"])}
         state = {k: 0.0 for k in ik_solver.rig_from_model(model["HierarchyRoots"])[0]}
         dest = np.eye(4)
@@ -822,7 +854,7 @@ class AimTest(IkTestCase):
         self.assertAlmostEqual(abs(wrap(moves[ids["Cab"]] - float(values["Cab"]))), 0, places=4)
         for name in ("Boom", "Tele", "Hook"):
             self.assertAlmostEqual(moves[ids[name]], float(values[name]), places=4, msg=name)
-        macros = [n.get("MacroId") for n in cap["Implementation"]["GraphData"]["Nodes"]]
+        macros = [n.get("MacroId") for n in solve_graph(cap)["Nodes"]]
         self.assertIn(ik_capability.SIGNED_ANGLE_MACRO, macros)
 
 
@@ -1106,6 +1138,7 @@ class FeedbackGraphTest(IkTestCase):
 
     def _export(self, **ik):
         root = truck_crane()
+        ik.setdefault("path_previews", 0)
         rig.set_ik_target("HookPoint", orientation_weight=0.001, **ik)
         rig.export(root, self.path)
         model = dequip_format.read(self.path).model
@@ -1121,7 +1154,7 @@ class FeedbackGraphTest(IkTestCase):
         cap = model["CustomCapabilities"][0]
         graph = cap["Implementation"]["FeedbackGraph"]["GraphData"]
         cases = [n.get("Node", n)["$case"] for n in graph["Nodes"]]
-        for case in ("MoveRevoluteJointNode", "MovePrismaticJointNode", "LocalFunction", "AbortNode"):
+        for case in ("MoveRevoluteJointNode", "MovePrismaticJointNode", "AbortNode"):
             self.assertNotIn(case, cases)
         self.assertEqual(graph["Outputs"], ik_capability.IS_VALID_OUTPUT)
         dest = setup.destination(np.array(Matrix.Translation((1, -3, 8))))
@@ -1151,13 +1184,47 @@ class FeedbackGraphTest(IkTestCase):
             dragging, _ = ik_capability.simulate_feedback(cap, model, dest, state, inputs_settled=False)
             dragging_calls, calls[:] = list(calls), []
             settled, _ = ik_capability.simulate_feedback(cap, model, dest, state, inputs_settled=True)
+            settled_calls, calls[:] = list(calls), []
+            ik_capability.simulate_feedback(cap, model, dest, state, inputs={"Iterations": 40},
+                                            inputs_settled=False)
         finally:
             ik_solver.solve = solve
         self.assertEqual(dragging_calls, [25] * 10)    # a quarter of the iterations, all passes
-        self.assertEqual(calls, [100] * 10)
+        self.assertEqual(settled_calls, [100] * 10)
+        self.assertEqual(calls, [10] * 10)             # a share of the input, not of the default
         for joint, value in moves.items():
             self.assertAlmostEqual(settled[0].states[joint], value, places=9)
         self.assertNotEqual(dragging[0].states, settled[0].states)
+
+    def test_path_previews_follow_the_moves_once_settled(self):
+        """Once the inputs rest, copies at a third and two thirds of the way the processes move
+        the joints, at half the alpha; an unlimited joint the short way round, as Rotate Joint
+        turns it, even when the IK returns its value a full turn away."""
+        model, ids, setup, state = self._export(path_previews=2)
+        cap = model["CustomCapabilities"][0]
+        dest = setup.destination(np.array(Matrix.Translation((1, -3, 8))))
+        cab = ids["Cab"]
+        solve = ik_solver.solve
+
+        def full_turn_away(chain, *args, **kwargs):
+            return [v + 2 * math.pi if c.key == cab else v for c, v in zip(chain, solve(chain, *args, **kwargs))]
+
+        ik_solver.solve = full_turn_away
+        try:
+            moves = ik_capability.simulate(cap, model, dest, state)
+            settled, errors = ik_capability.simulate_feedback(cap, model, dest, state)
+            dragging, _ = ik_capability.simulate_feedback(cap, model, dest, state, inputs_settled=False)
+        finally:
+            ik_solver.solve = solve
+        self.assertEqual(errors, [])
+        self.assertGreater(abs(settled[0].states[cab] - moves[cab]), 6)       # the IK's value, turns away
+        self.assertEqual([p.color for p in settled], ["valid", "valid 0.5", "valid 0.5"])
+        self.assertEqual([p.color for p in dragging], ["valid"])
+        for i, preview in enumerate(settled[1:], 1):
+            self.assertEqual(set(preview.states), set(moves))
+            for joint, value in moves.items():
+                self.assertAlmostEqual(preview.states[joint], state[joint] + i / 3 * (value - state[joint]),
+                                       places=9, msg=joint)
 
     def test_preview_out_of_reach_is_red_with_the_abort_message(self):
         model, ids, setup, state = self._export(max_distance=0.3)
@@ -1179,6 +1246,7 @@ class FeedbackGraphTest(IkTestCase):
         from bii_blender_tools.equipment import crane_type, sample_graphs
         root = truck_crane()
         rig.set_crane_hook(root, "HookPoint")
+        rig.set_ik_target("HookPoint", path_previews=0)
         rig.preview(root, {"Boom": 20, "Tele": 3, "Hook": 4})
         rig.export(root, self.path)
         model = dequip_format.read(self.path).model

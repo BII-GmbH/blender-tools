@@ -26,10 +26,16 @@ point as target it reads where the point ends up in that copy (Get Preview Attac
 Pose): farther than Max Distance from the Destination, the copy is red and Report Error shows the
 message the capability would abort with. A joint as target has no such check in the preview.
 While the user drags (Are Inputs Settled false) the feedback graph solves faster and rougher: a
-quarter of the iterations per pass, all passes (measured on an LTM 1450 rig with telescopes that
-follow each other: 25 x 10 missed by at most 0.09 m, 50 x 4 by up to 3.9 m; the passes set the
-followers and matter more). Once the inputs rest, dProB runs it again with the capability's own
-values, so the preview ends up where the capability will move.
+quarter of the Iterations input per pass (rounded up), all passes (measured on an LTM 1450 rig with
+telescopes that follow each other: 25 x 10 missed by at most 0.09 m, 50 x 4 by up to 3.9 m; the
+passes set the followers and matter more; targets behind the crane need no extra passes, as the
+slewing starts turned towards them). Once the inputs rest, dProB runs it again with the inputs as
+they are, so the preview ends up where the capability will move, and shows Path Previews more
+copies along the way, at half the alpha.
+
+Both graphs call the capability's local function Solve IK, which holds the IK itself: start
+values, the IK passes and the following joints. It takes the Destination relative to the
+equipment and the IK settings, and returns the values of the joints to move per kind.
 
 The graph follows dProB's built-in Crane "Move Arm": the Inverse Kinematics node computes the
 joint values. When joints of the rig follow others or hold their value (Drive), the IK node cannot
@@ -319,18 +325,39 @@ def _input_port(port_id, name, type_, description=None, localized=False, default
             "Description": desc, "IsOptional": optional}
 
 
+SOLVE_INPUTS = ("Destination", "Iterations", "Orientation Weight", "Start Away from Limits", "Position Only",
+                "Passes")
+ROUGH_ITERATIONS = 0.25       # share of the Iterations the feedback graph solves with while the user drags
+
+
+def solve_function_ids(cap_id):
+    """Ids of the capability's Solve IK function: its id, its graph's namespace, its inputs {name:
+    id} and its outputs {kind: id}."""
+    sid = Graph(cap_id).id
+    return {"id": sid("function Solve IK"), "graph": sid("function Solve IK graph"),
+            "inputs": {n: sid(f"function input {n}") for n in SOLVE_INPUTS},
+            "outputs": {k: sid(f"function output {k}") for k in ("REVOLUTE", "PRISMATIC", "BALL")}}
+
+
 def build(spec):
     """Custom capability JSON (CustomCapabilityAssetModel) for an IK target, with its feedback
-    graph (see build_graph)."""
+    graph and the Solve IK function both call (see build_graph)."""
     capability = build_graph(spec)[1]
-    capability["Implementation"]["FeedbackGraph"] = build_graph(spec, feedback=True)[1]
+    capability["Implementation"]["LocalFunctions"].insert(0, build_graph(spec, mode="solve")[1])
+    capability["Implementation"]["FeedbackGraph"] = build_graph(spec, mode="feedback")[1]
     return capability
 
 
-def build_graph(spec, feedback=False):
-    """(Graph with the laid out nodes, custom capability JSON (CustomCapabilityAssetModel)) for an IK
-    target. With feedback, the capability's feedback graph (FeedbackGraphAssetDataModel) instead:
-    the same joint values shown as a preview, nothing moved.
+def build_graph(spec, feedback=False, mode=None):
+    """(Graph with the laid out nodes, JSON) for an IK target. mode:
+      "capability" (default): the custom capability (CustomCapabilityAssetModel) that moves the
+        joints to the values Solve IK returns
+      "feedback" (or feedback=True): its feedback graph (FeedbackGraphAssetDataModel): the same
+        values shown as a preview, nothing moved; while the user drags with a share of the
+        Iterations (ROUGH_ITERATIONS), once the inputs rest with intermediate previews along the
+        path (spec["path_previews"])
+      "solve": the Solve IK function (LocalFunctionAssetModel) both call: start values, the IK
+        passes and the following joints; returns the values of the joints to move per kind
 
     spec: dict with
       id, name, description: the capability
@@ -339,6 +366,7 @@ def build_graph(spec, feedback=False):
       attachment_point: True when the target is a fixed attachment point on the end joint
       root: (element id, name) of the IK root joint or None
       iterations, loops, orientation_weight, seed_margin: defaults of the capability's inputs
+      path_previews: intermediate previews along the path the feedback graph shows (default 0)
       max_distance: default of the Max Distance input (meters) or None (no check by default)
       global_destination: the Destination is a GlobalPose (made relative to Self's current pose)
       joints: {element id: (name, kind)} of every joint involved
@@ -350,56 +378,79 @@ def build_graph(spec, feedback=False):
       couplings: [(element id, "HOLD"|"FOLLOW", [(leader element id, factor)], offset SI)]
       moved: [element id] of the joints to move (chain without Hold, and Follow joints)
     """
+    if mode is None:
+        mode = "feedback" if feedback else "capability"
+    feedback, solve = mode == "feedback", mode == "solve"
     cap_id = spec["id"]
-    g = Graph(str(uuid.uuid5(uuid.UUID(cap_id), "feedback graph")) if feedback else cap_id)
+    fn = solve_function_ids(cap_id)
+    g = Graph(fn["graph"] if solve else str(uuid.uuid5(uuid.UUID(cap_id), "feedback graph")) if feedback
+              else cap_id)
     sig_id = Graph(cap_id).id          # the signature's ids, which the feedback graph reads too
     joints = spec["joints"]
     chain = set(spec["chain"])
     coupled = bool(spec["couplings"])
     seeded = bool(spec["seeds"])
     kinds_in_chain = {joints[e][1] for e in spec["chain"]}
+    result_kinds = ([k for k in ("REVOLUTE", "PRISMATIC", "BALL") if k != "BALL" or "BALL" in kinds_in_chain]
+                    if coupled else ["REVOLUTE", "PRISMATIC", "BALL"])
+    moved = set(spec["moved"])
+    moved_kinds = [k for k in result_kinds if any(joints[e][1] == k for e in moved)]
+    solve_inputs = [n for n in SOLVE_INPUTS if (n != "Start Away from Limits" or seeded) and (n != "Passes" or coupled)]
 
-    # ---- signature
-    ins = {"Destination": sig_id("input Destination"), "Duration": sig_id("input Duration"),
-           "Iterations": sig_id("input Iterations"), "Orientation Weight": sig_id("input Orientation Weight"),
-           "Start Away from Limits": sig_id("input Start Away from Limits"), "Passes": sig_id("input Passes"),
-           "Position Only": sig_id("input Position Only"), "Max Distance": sig_id("input Max Distance")}
-    inputs = [
-        _input_port(port("Self"), SELF_NAME_KEY, atomic("Subject"), SELF_DESCRIPTION_KEY, localized=True),
-        _input_port(ins["Destination"], "Destination", atomic("GlobalPose"),
-                    f"Pose of {spec['target'][1]} in the world")
-        if spec.get("global_destination") else
-        _input_port(ins["Destination"], "Destination", atomic("LocalPose"),
-                    f"Pose of {spec['target'][1]} relative to the equipment"),
-        _input_port(ins["Duration"], "Duration", atomic("Duration"), "Duration of the movement"),
-        _input_port(ins["Iterations"], "Iterations", atomic("Int"), "Steps of the IK solver per pass",
-                    default={"Value": int(spec["iterations"]), "$case": "Int"}),
-        _input_port(ins["Orientation Weight"], "Orientation Weight", atomic("Double"),
-                    "How much the orientation counts against the position (orientation error in degrees)",
-                    default={"Value": float(spec["orientation_weight"]), "$case": "Double"}),
-    ]
-    if seeded:
-        inputs.append(_input_port(ins["Start Away from Limits"], "Start Away from Limits", atomic("Double"),
-                                  "The IK starts with the limited joints at least this share of their range "
-                                  "inside their limits", default={"Value": float(spec["seed_margin"]), "$case": "Double"}))
-    inputs.append(_input_port(ins["Position Only"], "Position Only", atomic("Boolean"),
-                              "Ignore the Destination's rotation: the part keeps its rotation, turned "
-                              "with the slewing towards the Destination", default={"Value": False, "$case": "Bool"}))
-    if coupled:
-        inputs.append(_input_port(ins["Passes"], "Passes", atomic("Int"),
-                                  "IK passes; the following and held joints are set after each",
-                                  default={"Value": int(spec["loops"]), "$case": "Int"}))
-    max_distance = spec.get("max_distance")
-    inputs.append(_input_port(ins["Max Distance"], MAX_DISTANCE, atomic("Length"),
-                              f"Abort without moving when {spec['target'][1]} would end up farther than "
-                              "this from the Destination (empty: no check)",
-                              default=None if max_distance is None else unit_value("PRISMATIC", max_distance),
-                              optional=True))
-    out_id = sig_id("output Processes")
-    outputs = [{"Id": {"Guid": out_id}, "Name": {"Text": "Processes", "$case": "Plain"}, "Type": LIST_PROCESS,
-                "Description": None, "IsOptional": False}]
-    if feedback:
-        outputs = IS_VALID_OUTPUT
+    # ---- signature (of the capability, or of the Solve IK function)
+    if solve:
+        ins = fn["inputs"]
+        described = {"Destination": (atomic("LocalPose"), f"Pose of {spec['target'][1]} relative to the equipment"),
+                     "Iterations": (atomic("Int"), "Steps of the IK solver per pass"),
+                     "Orientation Weight": (atomic("Double"), "How much the orientation counts"),
+                     "Start Away from Limits": (atomic("Double"), "Share of the range the limited joints start "
+                                                                  "inside their limits"),
+                     "Position Only": (atomic("Boolean"), "Ignore the Destination's rotation"),
+                     "Passes": (atomic("Int"), "IK passes; the following and held joints are set after each")}
+        inputs = [_input_port(ins[n], n, *described[n]) for n in solve_inputs]
+        outputs = [{"Id": {"Guid": fn["outputs"][k]}, "Name": {"Text": DICT_VAR[k], "$case": "Plain"},
+                    "Type": dict_type(VALUE_TYPE[k]), "Description": None, "IsOptional": False} for k in moved_kinds]
+    else:
+        ins = {"Destination": sig_id("input Destination"), "Duration": sig_id("input Duration"),
+               "Iterations": sig_id("input Iterations"), "Orientation Weight": sig_id("input Orientation Weight"),
+               "Start Away from Limits": sig_id("input Start Away from Limits"), "Passes": sig_id("input Passes"),
+               "Position Only": sig_id("input Position Only"), "Max Distance": sig_id("input Max Distance")}
+        inputs = [
+            _input_port(port("Self"), SELF_NAME_KEY, atomic("Subject"), SELF_DESCRIPTION_KEY, localized=True),
+            _input_port(ins["Destination"], "Destination", atomic("GlobalPose"),
+                        f"Pose of {spec['target'][1]} in the world")
+            if spec.get("global_destination") else
+            _input_port(ins["Destination"], "Destination", atomic("LocalPose"),
+                        f"Pose of {spec['target'][1]} relative to the equipment"),
+            _input_port(ins["Duration"], "Duration", atomic("Duration"), "Duration of the movement"),
+            _input_port(ins["Iterations"], "Iterations", atomic("Int"), "Steps of the IK solver per pass",
+                        default={"Value": int(spec["iterations"]), "$case": "Int"}),
+            _input_port(ins["Orientation Weight"], "Orientation Weight", atomic("Double"),
+                        "How much the orientation counts against the position (orientation error in degrees)",
+                        default={"Value": float(spec["orientation_weight"]), "$case": "Double"}),
+        ]
+        if seeded:
+            inputs.append(_input_port(ins["Start Away from Limits"], "Start Away from Limits", atomic("Double"),
+                                      "The IK starts with the limited joints at least this share of their range "
+                                      "inside their limits", default={"Value": float(spec["seed_margin"]), "$case": "Double"}))
+        inputs.append(_input_port(ins["Position Only"], "Position Only", atomic("Boolean"),
+                                  "Ignore the Destination's rotation: the part keeps its rotation, turned "
+                                  "with the slewing towards the Destination", default={"Value": False, "$case": "Bool"}))
+        if coupled:
+            inputs.append(_input_port(ins["Passes"], "Passes", atomic("Int"),
+                                      "IK passes; the following and held joints are set after each",
+                                      default={"Value": int(spec["loops"]), "$case": "Int"}))
+        max_distance = spec.get("max_distance")
+        inputs.append(_input_port(ins["Max Distance"], MAX_DISTANCE, atomic("Length"),
+                                  f"Abort without moving when {spec['target'][1]} would end up farther than "
+                                  "this from the Destination (empty: no check)",
+                                  default=None if max_distance is None else unit_value("PRISMATIC", max_distance),
+                                  optional=True))
+        out_id = sig_id("output Processes")
+        outputs = [{"Id": {"Guid": out_id}, "Name": {"Text": "Processes", "$case": "Plain"}, "Type": LIST_PROCESS,
+                    "Description": None, "IsOptional": False}]
+        if feedback:
+            outputs = IS_VALID_OUTPUT
 
     start, end = g.id("start"), g.id("end")
     g.nodes[start] = Node(start, None, "Start", [], [i["Id"]["Guid"] for i in inputs], False, [SUCCESSOR],
@@ -413,11 +464,10 @@ def build_graph(spec, feedback=False):
         var_ids[key] = (vid, name)
         variables.append({"Name": name, "Id": {"Guid": vid}, "Type": type_, "InitialValue": None, "Description": None})
 
-    if coupled:
-        for kind in ("REVOLUTE", "PRISMATIC", "BALL"):
-            if kind != "BALL" or "BALL" in kinds_in_chain:
-                variable(kind, DICT_VAR[kind], dict_type(VALUE_TYPE[kind]))
-    if not feedback:
+    if coupled and solve:
+        for kind in result_kinds:
+            variable(kind, DICT_VAR[kind], dict_type(VALUE_TYPE[kind]))
+    if mode == "capability":
         variable("PROCESSES", "Processes", LIST_PROCESS)
 
     exec_chain = [start]          # main row, in order
@@ -459,8 +509,9 @@ def build_graph(spec, feedback=False):
 
     def destination():
         """The Destination relative to the equipment: the input, or with Global Destination the
-        input relative to the equipment's current pose (one Relative To node for all uses)."""
-        if not spec.get("global_destination"):
+        input relative to the equipment's current pose (one Relative To node for all uses). In
+        Solve IK the function's input (the caller makes it relative)."""
+        if solve or not spec.get("global_destination"):
             return g.input(ins["Destination"], "Destination")
         if "destination" not in memo:
             pose = g.add("current pose", {"$case": "ReadCurrentPoseNode"}, "Get Current Pose",
@@ -551,7 +602,7 @@ def build_graph(spec, feedback=False):
 
     # ---- start values: limited joints away from their limits
     seed = {}
-    if seeded or spec.get("aim"):
+    if solve and (seeded or spec.get("aim")):
         g.section = "Start away from limits"
         for kind in ("REVOLUTE", "PRISMATIC"):
             d = None
@@ -663,23 +714,47 @@ def build_graph(spec, feedback=False):
         then(c)
         return c, port("Output")
 
-    def while_dragging(name, rough):
-        """The Int input name; in the feedback graph rough instead while the inputs move."""
-        value = g.input(ins[name], name)
+    def rough(name):
+        """The Int input name; in the feedback graph while the inputs move a share of it (rounded
+        up, at least 1 for a positive value)."""
         if not feedback:
-            return value
+            return g.input(ins[name], name)
+        dbl = atomic("Double")
+        cast = g.add(g.unique("to decimal"), {"$case": "CastIntToDoubleNode"}, "To Decimal",
+                     ins=[port("Integer")], outs=[port("Decimal")], style="collapsed")
+        g.link(*g.input(ins[name], name), cast, port("Integer"))
+        share = g.binary("MulNode", "Multiply", dbl, dbl, dbl)
+        g.link(cast, port("Decimal"), share, port("A"))
+        g.set(share, port("B"), {"Value": ROUGH_ITERATIONS, "$case": "Double"}, dbl)
+        up = g.add(g.unique("round up"), {"$case": "CeilNode"}, "Ceil", ins=[port("Decimal")],
+                   outs=[port("Integer")], style="collapsed")
+        g.link(share, port("Result"), up, port("Decimal"))
         settled = g.add(g.unique("settled"), {"$case": "AreInputsSettled"}, "Are Inputs Settled",
                         outs=[port("Settled")], style="collapsed")
-        pick = g.add(g.unique(f"rough {name}"), {"T": atomic("Int"), "$case": "DeferredBranchNode"}, "Branch",
+        pick = g.add(g.unique("rough"), {"T": atomic("Int"), "$case": "DeferredBranchNode"}, "Branch",
                      ins=[port("Pick A"), port("A"), port("B")], outs=[port("Result")])
         g.link(settled, port("Settled"), pick, port("Pick A"))
-        g.link(*value, pick, port("A"))
-        g.set(pick, port("B"), {"Value": int(rough), "$case": "Int"}, atomic("Int"))
+        g.link(*g.input(ins[name], name), pick, port("A"))
+        g.link(up, port("Integer"), pick, port("B"))
         return pick, port("Result")
 
-    g.section = "Turn towards the target" if spec.get("aim") else None
-    turned = turned_rotation()
-    g.section = None
+    def solve_call():
+        """Execution node that calls Solve IK with the inputs (made relative to the equipment)."""
+        g.section = "Solve the IK"
+        call = g.add("solve", {"FunctionId": {"Guid": fn["id"]}, "$case": "LocalFunction"}, "Solve IK",
+                     ins=[fn["inputs"][n] for n in solve_inputs], outs=[fn["outputs"][k] for k in moved_kinds],
+                     exec_in=True, exec_outs=[SUCCESSOR], atomic_node=False)
+        g.link(*destination(), call, fn["inputs"]["Destination"])
+        for n in solve_inputs[1:]:
+            g.link(*(rough(n) if n == "Iterations" else g.input(ins[n], n)), call, fn["inputs"][n])
+        then(call)
+        g.section = None
+        return call
+
+    if solve:
+        g.section = "Turn towards the target" if spec.get("aim") else None
+        turned = turned_rotation()
+        g.section = None
 
     def ik_node():
         n = g.add("ik", {"$case": "InverseKinematicsNode"}, "Inverse Kinematics",
@@ -689,11 +764,15 @@ def build_graph(spec, feedback=False):
         g.link(*destination_of_end_joint(), n, port("Destination"))
         if spec["root"] is not None:
             g.link(*g.joint(*spec["root"]), n, port("Root Joint"))
-        g.link(*while_dragging("Iterations", max(1, math.ceil(spec["iterations"] / 4))), n, port("Iterations"))
+        g.link(*g.input(ins["Iterations"], "Iterations"), n, port("Iterations"))
         g.link(*g.input(ins["Orientation Weight"], "Orientation Weight"), n, port("Orientation Weight"))
         return n
 
-    if coupled:
+    if not solve:
+        call = solve_call()
+        values = {k: (call, fn["outputs"][k]) for k in moved_kinds}
+        move_from = (call, SUCCESSOR)
+    elif coupled:
         # ---- loop: IK, then the followers; the next pass starts from the result
         g.section = "Start away from limits" if seeded else None
         for kind in ("PRISMATIC", "REVOLUTE", "BALL"):
@@ -794,10 +873,6 @@ def build_graph(spec, feedback=False):
         move_from = (ik, SUCCESSOR)
         body = None
 
-    moved = set(spec["moved"])
-    moved_kinds = [k for k in ("REVOLUTE", "PRISMATIC", "BALL")
-                   if any(joints[e][1] == k for e in moved) and k in result]
-
     def moved_values(kind):
         """The result dictionary of a kind without the joints in it that must not move (Hold)."""
         d = result[kind]()
@@ -814,6 +889,14 @@ def build_graph(spec, feedback=False):
             g.link(*g.joint(e, joints[e][0]), rm, port("Key"))
             d = (rm, port("Result"))
         return d
+
+    if solve:
+        g.nodes[end] = Node(end, None, "End", [fn["outputs"][k] for k in moved_kinds], [], True, [], "node", None)
+        g.then(move_from[0], end, move_from[1])
+        for k in moved_kinds:
+            g.link(*moved_values(k), end, fn["outputs"][k])
+        return g, {"Id": {"Guid": fn["id"]}, "Name": "Solve IK", "Inputs": inputs, "EndNodeIds": [{"Guid": end}],
+                   "GraphData": _graph_json(g, start, outputs, variables), "InputSections": []}
 
     def miss(reached):
         """(Magnitude node, Compare node) of how far the part at the pose reached (LocalPose)
@@ -857,10 +940,10 @@ def build_graph(spec, feedback=False):
         return message, port("Result")
 
     if feedback:
-        last = preview_section(g, spec, {k: moved_values(k) for k in moved_kinds}, move_from,
-                               miss, has_limit, reach_message)
+        exits = preview_section(g, spec, values, move_from, miss, has_limit, reach_message)
         g.nodes[end] = Node(end, None, "End", [IS_VALID_OUTPUT[0]["Id"]["Guid"]], [], True, [], "node", None)
-        g.then(last, end)
+        for node, slot in exits:
+            g.then(node, end, slot)
         return g, {"GraphData": _graph_json(g, start, outputs, variables), "EndNodeIds": [{"Guid": end}]}
 
     # ---- moves: For Each entry of the result dictionaries one process, collected in Processes
@@ -875,7 +958,7 @@ def build_graph(spec, feedback=False):
     functions = []
     for kind in moved_kinds:
         vt = atomic(VALUE_TYPE[kind])
-        d = moved_values(kind)
+        d = values[kind]
         each = g.add(g.unique(f"for each {kind}"), {
             "MacroId": FOR_EACH_DICT_MACRO, "Name": "For Each Dictionary Entry",
             "ResolvedInputTypes": [{"InputId": {"Guid": FOR_EACH_DICT}, "Type": dict_type(VALUE_TYPE[kind])}],
@@ -987,8 +1070,8 @@ def preview_section(g, spec, values, after, miss, has_limit, reach_message):
     """The feedback graph's end: the joint values (per kind, as dictionaries) on a transparent copy
     of Self, shown after the execution slot after (node, slot). With an attachment point as target
     a first copy measures where the point ends up; farther than Max Distance from the Destination,
-    the shown copy is red and Report Error gives the capability's abort message. Returns the last
-    execution node."""
+    the shown copy is red and Report Error gives the capability's abort message. Then, once the
+    inputs rest, the path previews (see path_previews). Returns the execution exits [(node, slot)]."""
     g.section = "Show the preview"
 
     def preview(color):
@@ -1047,7 +1130,136 @@ def preview_section(g, spec, values, after, miss, has_limit, reach_message):
         g.then(show, report)
         last = report
     g.section = None
-    return last
+    if int(spec.get("path_previews") or 0) > 0:
+        return path_previews(g, spec, values, color, last, int(spec["path_previews"]))
+    return [(last, SUCCESSOR)]
+
+
+def path_previews(g, spec, values, color, after, count):
+    """Once the inputs rest, count transparent copies of Self along the way the joints will move,
+    evenly between the current values and values (per kind), at half the alpha of color (None:
+    the valid color). The joints move in step, as the capability's processes over one Duration,
+    unlimited revolute joints the short way round, as Rotate Joint turns them; ball joints show
+    their end value. Returns the execution exits [(node, slot)]."""
+    joints = spec["joints"]
+    dbl, angle = atomic("Double"), atomic("Angle")
+    g.section = "Show the path"
+    settled = g.add("path settled", {"$case": "AreInputsSettled"}, "Are Inputs Settled",
+                    outs=[port("Settled")], style="collapsed")
+    check = g.add("path when settled", {"$case": "BranchNode"}, "Branch", ins=[port("Condition")],
+                  exec_in=True, exec_outs=[BRANCH_THEN, BRANCH_ELSE])
+    g.link(settled, port("Settled"), check, port("Condition"))
+    g.nodes[check].row_slots = (BRANCH_THEN, BRANCH_ELSE)
+    g.then(after, check)
+    loop = g.add("path loop", {"MacroId": LOOP_RANGE_MACRO, "Name": "Loop Range", "ResolvedInputTypes": [],
+                               "ResolvedOutputTypes": [], "$case": "GlobalMacro"}, "Loop Range",
+                 ins=[LOOP_FIRST, LOOP_LAST, LOOP_INCLUDE_LAST], outs=[port("Index")], exec_in=True,
+                 exec_outs=[LOOP_BODY, LOOP_DONE], atomic_node=False)
+    g.set(loop, LOOP_FIRST, {"Value": 1, "$case": "Int"})
+    g.set(loop, LOOP_LAST, {"Value": count, "$case": "Int"})
+    g.set(loop, LOOP_INCLUDE_LAST, {"Value": True, "$case": "Bool"})
+    g.then(check, loop, BRANCH_THEN)
+
+    def share():
+        """The share of the way for the loop's Index: Index / (count + 1)."""
+        cast = g.add(g.unique("to decimal"), {"$case": "CastIntToDoubleNode"}, "To Decimal",
+                     ins=[port("Integer")], outs=[port("Decimal")], style="collapsed")
+        g.link(loop, port("Index"), cast, port("Integer"))
+        m = g.binary("MulNode", "Multiply", dbl, dbl, dbl)
+        g.link(cast, port("Decimal"), m, port("A"))
+        g.set(m, port("B"), {"Value": 1.0 / (count + 1), "$case": "Double"}, dbl)
+        return m, port("Result")
+
+    def arithmetic(case, out, a, b, value=None):
+        n = g.add(g.unique(case), {"TA": angle, "TB": angle, "TRes": angle, "$case": case},
+                  {"AddNode": "Add", "SubtractNode": "Subtract", "ModuloNode": "Modulo"}[case],
+                  ins=[port(p) for p in (("Dividend", "Divisor") if case == "ModuloNode" else ("A", "B"))],
+                  outs=[port(out)], style="collapsed")
+        pa, pb = g.nodes[n].ins
+        g.link(*a, n, pa)
+        if b is not None:
+            g.link(*b, n, pb)
+        else:
+            g.set(n, pb, unit_value("REVOLUTE", value), angle)
+        return n, port(out)
+
+    def short_way(eid, name, current, target):
+        """target, for an unlimited joint the value the short way round from current."""
+        diff = arithmetic("SubtractNode", "Difference", target, current)
+        wrapped = arithmetic("ModuloNode", "Remainder", arithmetic("AddNode", "Sum", diff, None, math.pi), None,
+                             2 * math.pi)
+        wrapped = arithmetic("ModuloNode", "Remainder", arithmetic("AddNode", "Sum", wrapped, None, 2 * math.pi),
+                             None, 2 * math.pi)
+        short = arithmetic("AddNode", "Sum", current, arithmetic("SubtractNode", "Difference", wrapped, None, math.pi))
+        case, title, outs_ = CONSTRAINTS["REVOLUTE"]
+        cons = g.add(g.unique(f"limits {eid}"), {"$case": case}, title, ins=[port("Joint")],
+                     outs=[port(o) for o in outs_])
+        g.link(*g.joint(eid, name), cons, port("Joint"))
+        pick = g.add(g.unique("short way"), {"T": angle, "$case": "DeferredBranchNode"}, "Branch",
+                     ins=[port("Pick A"), port("A"), port("B")], outs=[port("Result")])
+        g.link(cons, port("Has Limits"), pick, port("Pick A"))
+        g.link(*target, pick, port("A"))
+        g.link(*short, pick, port("B"))
+        return pick, port("Result")
+
+    states = {}
+    for kind, target_values in values.items():
+        vt = atomic(VALUE_TYPE[kind])
+        d = g.empty_dict(kind)
+        for eid in spec["moved"]:
+            name, k = joints[eid]
+            if k != kind:
+                continue
+            get = g.get_entry(kind)
+            g.link(*target_values, get, port("Dictionary"))
+            g.link(*g.joint(eid, name), get, port("Key"))
+            v = (get, port("Value"))
+            if kind != "BALL":
+                current = g.read_current(eid, name, kind)
+                if kind == "REVOLUTE":
+                    v = short_way(eid, name, current, v)
+                lerp = g.macro(LERP_MACRO, "Lerp", [LERP_FROM, LERP_TO, LERP_T], MACRO_RESULT, vt)
+                g.link(*current, lerp, LERP_FROM)
+                g.link(*v, lerp, LERP_TO)
+                g.link(*share(), lerp, LERP_T)
+                v = (lerp, MACRO_RESULT)
+            s = g.set_entry(kind)
+            g.link(*d, s, port("Dictionary"))
+            g.link(*g.joint(eid, name), s, port("Key"))
+            g.link(*v, s, port("Value"))
+            d = (s, port("Result"))
+        states[kind] = d
+
+    if color is None:
+        color = g.add("path valid color", {"$case": "ValidPreviewColor"}, "Valid Preview Color",
+                      outs=[port("Color")], style="collapsed"), port("Color")
+    unpack = g.add("path color", {"$case": "UnpackColorRGBANode"}, "Unpack Color (RGBA)", ins=[port("Color")],
+                   outs=[port(c) for c in "RGBA"])
+    g.link(*color, unpack, port("Color"))
+    half = g.binary("MulNode", "Multiply", dbl, dbl, dbl)
+    g.link(unpack, port("A"), half, port("A"))
+    g.set(half, port("B"), {"Value": 0.5, "$case": "Double"}, dbl)
+    pack = g.add("path half alpha", {"$case": "PackColorRGBANode"}, "Pack Color (RGBA)",
+                 ins=[port(c) for c in "RGBA"], outs=[port("Color")])
+    for c in "RGB":
+        g.link(unpack, port(c), pack, port(c))
+    g.link(half, port("Result"), pack, port("A"))
+    create = g.add("create path preview", {"$case": "CreatePreview"}, "Create Preview",
+                   ins=[port("Subject"), port("Color")], outs=[port("Preview")])
+    g.link(*g.input(port("Self"), "Self"), create, port("Subject"))
+    g.link(pack, port("Color"), create, port("Color"))
+    set_states = g.add("path joints", {"$case": "SetPreviewJointStates"}, "Set Preview Joint States",
+                       ins=[port("Preview")] + [port(DICT_VAR[k]) for k in ("REVOLUTE", "PRISMATIC", "BALL")],
+                       outs=[port("Result")])
+    g.link(create, port("Preview"), set_states, port("Preview"))
+    for kind, d in states.items():
+        g.link(*d, set_states, port(DICT_VAR[kind]))
+    show = g.add("show path preview", {"$case": "ShowPreview"}, "Show Preview", ins=[port("Preview")],
+                 exec_in=True, exec_outs=[SUCCESSOR])
+    g.link(set_states, port("Result"), show, port("Preview"))
+    g.then(loop, show, LOOP_BODY)
+    g.section = None
+    return [(check, BRANCH_ELSE), (loop, LOOP_DONE)]
 
 
 # ------------------------------------------------------------------ layout
@@ -1364,6 +1576,16 @@ class _Run:
             return sim.state[inp(node_id, "Joint")]
         if case == "AreInputsSettled":
             return sim.inputs_settled
+        if case == "CastIntToDoubleNode":
+            return float(inp(node_id, "Integer"))
+        if case == "CeilNode":
+            return math.ceil(inp(node_id, "Decimal"))
+        if case == "UnpackColorRGBANode":      # colors are names here, with an alpha: "valid 0.5"
+            name, _, alpha = inp(node_id, "Color").partition(" ")
+            return float(alpha or 1.0) if out_port == port("A") else name
+        if case == "PackColorRGBANode":
+            alpha = inp(node_id, "A")
+            return inp(node_id, "R") if alpha == 1.0 else f"{inp(node_id, 'R')} {alpha:g}"
         if case in ("ValidPreviewColor", "InvalidPreviewColor"):
             return "valid" if case == "ValidPreviewColor" else "invalid"
         if case == "CreatePreview":
@@ -1416,7 +1638,8 @@ class _Run:
             elif case == "GlobalMacro" and n["MacroId"] == LOOP_RANGE_MACRO:
                 first, last = inp(node_id, LOOP_FIRST), inp(node_id, LOOP_LAST)
                 include = inp(node_id, LOOP_INCLUDE_LAST, optional=True)
-                for _ in range(first, last + (1 if include else 0)):
+                for i in range(first, last + (1 if include else 0)):
+                    self.outputs[(node_id, port("Index"))] = i
                     self.run(self.nexts.get(node_id, {}).get(LOOP_BODY))
                 slot = LOOP_DONE
             elif case == "GlobalMacro" and n["MacroId"] == FOR_EACH_DICT_MACRO:

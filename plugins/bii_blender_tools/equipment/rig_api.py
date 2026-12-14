@@ -313,7 +313,7 @@ def describe_joint(obj, _worlds=None):
         d["ik"] = {"name": j.ik_name or f"Move {o.name}", "root_joint": j.ik_root.name if j.ik_root else None,
                    "iterations": j.ik_iterations, "passes": j.ik_loops,
                    "orientation_weight": j.ik_orientation_weight, "seed_margin": j.ik_seed_margin,
-                   "global_destination": j.ik_global_destination, "capability_id": j.ik_capability_id,
+                   "path_previews": j.ik_path_previews, "global_destination": j.ik_global_destination, "capability_id": j.ik_capability_id,
                    "max_distance_m": j.ik_max_distance * _unit_scale() if j.ik_use_max_distance else None}
     return d
 
@@ -516,7 +516,7 @@ def set_free(obj):
 
 def set_ik_target(obj, enabled=True, name=None, root_joint="keep", iterations=None, loops=None,
                   orientation_weight=None, description=None, seed_margin=None, global_destination=None,
-                  max_distance="keep"):
+                  max_distance="keep", path_previews=None):
     """Exports an IK capability for the part: "move it to a pose" with dProB's IK node.
 
     name: capability name (default "Move <object>"). root_joint: lowest joint the IK may move
@@ -534,6 +534,8 @@ def set_ik_target(obj, enabled=True, name=None, root_joint="keep", iterations=No
     moving when the part would end up farther than this from the Destination (out of reach).
     None: no limit by default (a caller can still pass one; the Crane's Move Arm always passes
     the hook's limit, else 0.5 m). "keep": unchanged.
+    path_previews: intermediate previews along the path that dProB shows at half the transparency
+    once the inputs rest (default 2, 0: none).
     """
     o = _obj(obj)
     if rig_props.rig_root(o) is None:
@@ -556,6 +558,8 @@ def set_ik_target(obj, enabled=True, name=None, root_joint="keep", iterations=No
         j.ik_orientation_weight = float(orientation_weight)
     if seed_margin is not None:
         j.ik_seed_margin = float(seed_margin)
+    if path_previews is not None:
+        j.ik_path_previews = int(path_previews)
     if global_destination is not None:
         j.ik_global_destination = bool(global_destination)
     if max_distance != "keep":

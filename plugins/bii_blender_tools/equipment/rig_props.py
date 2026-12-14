@@ -623,6 +623,10 @@ class BiiRigSettings(bpy.types.PropertyGroup):
         name="Passes", default=10, min=1, max=1000,
         description="IK passes when joints of the chain follow others or hold (after each pass "
                     "the followers are set); one pass without")
+    ik_path_previews: bpy.props.IntProperty(
+        name="Path Previews", default=2, min=0, max=20,
+        description="Intermediate previews along the way the joints move, which dProB shows at half "
+                    "the transparency once the user stops editing the inputs (0: none)")
     ik_seed_margin: bpy.props.FloatProperty(
         name="Start Away from Limits", default=0.1, min=0.0, max=0.45, subtype="FACTOR",
         description="The IK starts with every limited joint of the chain at least this share of its "

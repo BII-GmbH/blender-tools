@@ -155,8 +155,9 @@ rig.set_crane_hook("Machine", "Load Point")                # anything that carri
   transparent copy at the computed pose while the user edits the inputs, red with the abort
   message when an attachment point target would miss by more than Max Distance.
   While the user drags, it solves with a quarter of the iterations, and exactly once the
-  inputs rest. `ik_capability.simulate_feedback` runs it like `simulate` (`inputs_settled=False`: a
-  drag) and returns the previews and errors.
+  inputs rest; then it also shows `path_previews` copies along the way (`set_ik_target`, default
+  2, 0: none). `ik_capability.simulate_feedback` runs it like `simulate` (`inputs_settled=False`:
+  a drag) and returns the previews and errors.
 - A load point's frame should have the equipment's axes (`add_point` does that,
   `align_to_equipment` fixes an existing one): then a destination rotation with dProB's up as up
   is one a hanging hook can take. `problems` warns otherwise.

@@ -549,6 +549,7 @@ class VIEW3D_PT_bii_rig_ik(bpy.types.Panel):
         row.prop(j, "ik_loops")
         col.prop(j, "ik_orientation_weight")
         col.prop(j, "ik_seed_margin")
+        col.prop(j, "ik_path_previews")
         col.prop(j, "ik_global_destination")
         row = col.row(align=True)
         row.prop(j, "ik_use_max_distance")
