@@ -1153,7 +1153,7 @@ class FeedbackGraphTest(IkTestCase):
             settled, _ = ik_capability.simulate_feedback(cap, model, dest, state, inputs_settled=True)
         finally:
             ik_solver.solve = solve
-        self.assertEqual(dragging_calls, [50, 50])     # a fifth of the passes, half the iterations
+        self.assertEqual(dragging_calls, [25] * 10)    # a quarter of the iterations, all passes
         self.assertEqual(calls, [100] * 10)
         for joint, value in moves.items():
             self.assertAlmostEqual(settled[0].states[joint], value, places=9)
