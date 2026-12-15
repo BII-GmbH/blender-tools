@@ -1226,6 +1226,21 @@ class FeedbackGraphTest(IkTestCase):
                 self.assertAlmostEqual(preview.states[joint], state[joint] + i / 3 * (value - state[joint]),
                                        places=9, msg=joint)
 
+        # one For Each per kind, not a copy per joint; the count is the variable Path Ghosts
+        graph = cap["Implementation"]["FeedbackGraph"]["GraphData"]
+        lerps = [n for n in graph["Nodes"] if n.get("MacroId") == ik_capability.LERP_MACRO]
+        self.assertLessEqual(len(lerps), 2)
+        self.assertLess(len(lerps), len(moves))
+        ghosts = next(v for v in graph["LocalVariables"] if v["Name"] == "Path Ghosts")
+        self.assertEqual(ghosts["InitialValue"], {"Value": 2, "$case": "Int"})
+        ghosts["InitialValue"] = {"Value": 3, "$case": "Int"}
+        four, _ = ik_capability.simulate_feedback(cap, model, dest, state)
+        self.assertEqual(len(four), 4)
+        for joint, value in moves.items():
+            if joint != cab:
+                self.assertAlmostEqual(four[1].states[joint], state[joint] + (value - state[joint]) / 4,
+                                       places=9, msg=joint)
+
     def test_preview_out_of_reach_is_red_with_the_abort_message(self):
         model, ids, setup, state = self._export(max_distance=0.3)
         cap = model["CustomCapabilities"][0]

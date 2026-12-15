@@ -460,10 +460,12 @@ def build_graph(spec, feedback=False, mode=None):
     # ---- variables
     variables, var_ids = [], {}
 
-    def variable(key, name, type_):
+    def variable(key, name, type_, initial=None):
         vid = g.id(f"var {key}")
         var_ids[key] = (vid, name)
-        variables.append({"Name": name, "Id": {"Guid": vid}, "Type": type_, "InitialValue": None, "Description": None})
+        variables.append({"Name": name, "Id": {"Guid": vid}, "Type": type_, "InitialValue": initial,
+                          "Description": None})
+        return vid, name
 
     if coupled and solve:
         for kind in result_kinds:
@@ -941,7 +943,7 @@ def build_graph(spec, feedback=False, mode=None):
         return message, port("Result")
 
     if feedback:
-        exits = preview_section(g, spec, values, move_from, miss, has_limit, reach_message)
+        exits = preview_section(g, spec, values, move_from, miss, has_limit, reach_message, variable)
         g.nodes[end] = Node(end, None, "End", [IS_VALID_OUTPUT[0]["Id"]["Guid"]], [], True, [], "node", None)
         for node, slot in exits:
             g.then(node, end, slot)
@@ -1067,7 +1069,7 @@ def _graph_json(g, start, outputs, variables):
     }
 
 
-def preview_section(g, spec, values, after, miss, has_limit, reach_message):
+def preview_section(g, spec, values, after, miss, has_limit, reach_message, variable):
     """The feedback graph's end: the joint values (per kind, as dictionaries) on a transparent copy
     of Self, shown after the execution slot after (node, slot). With an attachment point as target
     a first copy measures where the point ends up; farther than Max Distance from the Destination,
@@ -1132,19 +1134,22 @@ def preview_section(g, spec, values, after, miss, has_limit, reach_message):
         last = report
     g.section = None
     if int(spec.get("path_previews") or 0) > 0:
-        return path_previews(g, spec, values, color, last, int(spec["path_previews"]))
+        return path_previews(g, spec, values, color, last, int(spec["path_previews"]), variable)
     return [(last, SUCCESSOR)]
 
 
-def path_previews(g, spec, values, color, after, count):
-    """Once the inputs rest, count transparent copies of Self along the way the joints will move,
-    evenly between the current values and values (per kind), at PATH_ALPHA of the alpha of color (None:
-    the valid color). The joints move in step, as the capability's processes over one Duration,
-    unlimited revolute joints the short way round, as Rotate Joint turns them; ball joints show
-    their end value. Returns the execution exits [(node, slot)]."""
-    joints = spec["joints"]
+def path_previews(g, spec, values, color, after, count, variable):
+    """Once the inputs rest, Path Ghosts (a variable of the feedback graph, initially count)
+    transparent copies of Self along the way the joints will move, at PATH_ALPHA of the alpha of
+    color (None: the valid color). The Index-th copy (1 to Path Ghosts) shows every joint of the
+    dictionaries values (per kind) at Index / (Path Ghosts + 1) of the way from its current value,
+    as the capability's processes move them in step over one Duration; unlimited revolute joints
+    the short way round, as Rotate Joint turns them; ball joints show their end value. One For Each
+    per kind computes them, so the graph does not grow with the joints. variable(key, name, type,
+    initial) declares a variable and returns (id, name). Returns the execution exits [(node, slot)]."""
     dbl, angle = atomic("Double"), atomic("Angle")
     g.section = "Show the path"
+    ghosts = variable("PATH_GHOSTS", "Path Ghosts", atomic("Int"), {"Value": count, "$case": "Int"})
     settled = g.add("path settled", {"$case": "AreInputsSettled"}, "Are Inputs Settled",
                     outs=[port("Settled")], style="collapsed")
     check = g.add("path when settled", {"$case": "BranchNode"}, "Branch", ins=[port("Condition")],
@@ -1157,19 +1162,25 @@ def path_previews(g, spec, values, color, after, count):
                  ins=[LOOP_FIRST, LOOP_LAST, LOOP_INCLUDE_LAST], outs=[port("Index")], exec_in=True,
                  exec_outs=[LOOP_BODY, LOOP_DONE], atomic_node=False)
     g.set(loop, LOOP_FIRST, {"Value": 1, "$case": "Int"})
-    g.set(loop, LOOP_LAST, {"Value": count, "$case": "Int"})
+    g.link(*g.var(*ghosts), loop, LOOP_LAST)
     g.set(loop, LOOP_INCLUDE_LAST, {"Value": True, "$case": "Bool"})
     g.then(check, loop, BRANCH_THEN)
 
-    def share():
-        """The share of the way for the loop's Index: Index / (count + 1)."""
+    def to_double(src):
         cast = g.add(g.unique("to decimal"), {"$case": "CastIntToDoubleNode"}, "To Decimal",
                      ins=[port("Integer")], outs=[port("Decimal")], style="collapsed")
-        g.link(loop, port("Index"), cast, port("Integer"))
-        m = g.binary("MulNode", "Multiply", dbl, dbl, dbl)
-        g.link(cast, port("Decimal"), m, port("A"))
-        g.set(m, port("B"), {"Value": 1.0 / (count + 1), "$case": "Double"}, dbl)
-        return m, port("Result")
+        g.link(*src, cast, port("Integer"))
+        return cast, port("Decimal")
+
+    def share():
+        """The share of the way for the loop's Index: Index / (Path Ghosts + 1)."""
+        plus_one = g.binary("AddNode", "Add", dbl, dbl, dbl, out="Sum")
+        g.link(*to_double(g.var(*ghosts)), plus_one, port("A"))
+        g.set(plus_one, port("B"), {"Value": 1.0, "$case": "Double"}, dbl)
+        div = g.binary("DivNode", "Divide", dbl, dbl, dbl)
+        g.link(*to_double((loop, port("Index"))), div, port("A"))
+        g.link(plus_one, port("Sum"), div, port("B"))
+        return div, port("Result")
 
     def arithmetic(case, out, a, b, value=None):
         n = g.add(g.unique(case), {"TA": angle, "TB": angle, "TRes": angle, "$case": case},
@@ -1184,7 +1195,7 @@ def path_previews(g, spec, values, color, after, count):
             g.set(n, pb, unit_value("REVOLUTE", value), angle)
         return n, port(out)
 
-    def short_way(eid, name, current, target):
+    def short_way(joint, current, target):
         """target, for an unlimited joint the value the short way round from current."""
         diff = arithmetic("SubtractNode", "Difference", target, current)
         wrapped = arithmetic("ModuloNode", "Remainder", arithmetic("AddNode", "Sum", diff, None, math.pi), None,
@@ -1193,9 +1204,9 @@ def path_previews(g, spec, values, color, after, count):
                              None, 2 * math.pi)
         short = arithmetic("AddNode", "Sum", current, arithmetic("SubtractNode", "Difference", wrapped, None, math.pi))
         case, title, outs_ = CONSTRAINTS["REVOLUTE"]
-        cons = g.add(g.unique(f"limits {eid}"), {"$case": case}, title, ins=[port("Joint")],
+        cons = g.add(g.unique("path limits"), {"$case": case}, title, ins=[port("Joint")],
                      outs=[port(o) for o in outs_])
-        g.link(*g.joint(eid, name), cons, port("Joint"))
+        g.link(*joint, cons, port("Joint"))
         pick = g.add(g.unique("short way"), {"T": angle, "$case": "DeferredBranchNode"}, "Branch",
                      ins=[port("Pick A"), port("A"), port("B")], outs=[port("Result")])
         g.link(cons, port("Has Limits"), pick, port("Pick A"))
@@ -1203,33 +1214,50 @@ def path_previews(g, spec, values, color, after, count):
         g.link(*short, pick, port("B"))
         return pick, port("Result")
 
-    states = {}
+    # per kind: the dictionary starts empty, then For Each entry of Solve IK's result adds the
+    # joint's value at the share of the way
+    states, prev, slot = {}, loop, LOOP_BODY
     for kind, target_values in values.items():
+        if kind == "BALL":
+            states[kind] = target_values
+            continue
         vt = atomic(VALUE_TYPE[kind])
-        d = g.empty_dict(kind)
-        for eid in spec["moved"]:
-            name, k = joints[eid]
-            if k != kind:
-                continue
-            get = g.get_entry(kind)
-            g.link(*target_values, get, port("Dictionary"))
-            g.link(*g.joint(eid, name), get, port("Key"))
-            v = (get, port("Value"))
-            if kind != "BALL":
-                current = g.read_current(eid, name, kind)
-                if kind == "REVOLUTE":
-                    v = short_way(eid, name, current, v)
-                lerp = g.macro(LERP_MACRO, "Lerp", [LERP_FROM, LERP_TO, LERP_T], MACRO_RESULT, vt)
-                g.link(*current, lerp, LERP_FROM)
-                g.link(*v, lerp, LERP_TO)
-                g.link(*share(), lerp, LERP_T)
-                v = (lerp, MACRO_RESULT)
-            s = g.set_entry(kind)
-            g.link(*d, s, port("Dictionary"))
-            g.link(*g.joint(eid, name), s, port("Key"))
-            g.link(*v, s, port("Value"))
-            d = (s, port("Result"))
-        states[kind] = d
+        var = variable(f"PATH_{kind}", f"Path {DICT_VAR[kind]}", dict_type(VALUE_TYPE[kind]), None)
+        clear = g.var_set(*var)
+        g.link(*g.empty_dict(kind), clear, port("ValueIn"))
+        g.then(prev, clear, slot)
+        each = g.add(g.unique(f"path for each {kind}"), {
+            "MacroId": FOR_EACH_DICT_MACRO, "Name": "For Each Dictionary Entry",
+            "ResolvedInputTypes": [{"InputId": {"Guid": FOR_EACH_DICT}, "Type": dict_type(VALUE_TYPE[kind])}],
+            "ResolvedOutputTypes": [{"OutputId": {"Guid": FOR_EACH_VALUE}, "Type": vt},
+                                    {"OutputId": {"Guid": FOR_EACH_KEY}, "Type": atomic("RigJoint")}],
+            "$case": "GlobalMacro"}, "For Each Dictionary Entry", ins=[FOR_EACH_DICT],
+            outs=[FOR_EACH_KEY, FOR_EACH_VALUE, FOR_EACH_INDEX], exec_in=True, exec_outs=[LOOP_BODY, LOOP_DONE],
+            atomic_node=False)
+        g.link(*target_values, each, FOR_EACH_DICT)
+        g.then(clear, each)
+        key = (each, FOR_EACH_KEY)
+        case, title, out = READ_CURRENT[kind]
+        current = g.add(g.unique(f"path current {kind}"), {"$case": case}, title,
+                        ins=[port("Joint"), port("Time")], outs=[port(out), port("Result")])
+        g.link(*key, current, port("Joint"))
+        current = (current, port(out))
+        target = (each, FOR_EACH_VALUE)
+        if kind == "REVOLUTE":
+            target = short_way(key, current, target)
+        lerp = g.macro(LERP_MACRO, "Lerp", [LERP_FROM, LERP_TO, LERP_T], MACRO_RESULT, vt)
+        g.link(*current, lerp, LERP_FROM)
+        g.link(*target, lerp, LERP_TO)
+        g.link(*share(), lerp, LERP_T)
+        add = g.set_entry(kind)
+        g.link(*g.var(*var), add, port("Dictionary"))
+        g.link(*key, add, port("Key"))
+        g.link(lerp, MACRO_RESULT, add, port("Value"))
+        store = g.var_set(*var)
+        g.link(add, port("Result"), store, port("ValueIn"))
+        g.then(each, store, LOOP_BODY)
+        states[kind] = g.var(*var)
+        prev, slot = each, LOOP_DONE
 
     if color is None:
         color = g.add("path valid color", {"$case": "ValidPreviewColor"}, "Valid Preview Color",
@@ -1258,7 +1286,7 @@ def path_previews(g, spec, values, color, after, count):
     show = g.add("show path preview", {"$case": "ShowPreview"}, "Show Preview", ins=[port("Preview")],
                  exec_in=True, exec_outs=[SUCCESSOR])
     g.link(set_states, port("Result"), show, port("Preview"))
-    g.then(loop, show, LOOP_BODY)
+    g.then(prev, show, slot)
     g.section = None
     return [(check, BRANCH_ELSE), (loop, LOOP_DONE)]
 
@@ -1451,8 +1479,9 @@ class _Run:
             self.fixed.setdefault(f["Node"]["Guid"], {})[f["InputSlotId"]["Guid"]] = f["Value"]
         for c in graph["ExecutionConnections"]:
             self.nexts.setdefault(c["FromNode"]["Guid"], {})[c["SuccessionSlotId"]["Guid"]] = c["ToNode"]["Guid"]
-        self.variables, self.outputs = {}, {}
-        self.end_values = {}
+        self.variables = {v["Id"]["Guid"]: _fixed_value(v["InitialValue"]) for v in graph.get("LocalVariables") or []
+                          if v.get("InitialValue") is not None}
+        self.outputs, self.end_values = {}, {}
 
     def inp(self, node_id, name_or_id, optional=False):
         pid = name_or_id if "-" in name_or_id and len(name_or_id) == 36 else port(name_or_id)
@@ -1513,6 +1542,8 @@ class _Run:
             return a @ b if isinstance(a, np.ndarray) and isinstance(b, np.ndarray) else a * b
         if case == "AddNode":
             return inp(node_id, "A") + inp(node_id, "B")
+        if case == "DivNode":
+            return inp(node_id, "A") / inp(node_id, "B")
         if case == "SubtractNode":
             return inp(node_id, "A") - inp(node_id, "B")
         if case == "AbsNode":
