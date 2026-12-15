@@ -404,7 +404,7 @@ def feedback_graph(implementation, name):
     graph = {**g, "Outputs": IS_VALID_OUTPUT, "Nodes": nodes, "Frames": [], "FirstNodeId": _id(new(start)),
              "ExecutionConnections": execs, "DataConnections": data, "FixedInputs": fixed, "EditorMetadata": meta,
              "InputPortTypeConstraints": [c for c in g["InputPortTypeConstraints"] if c["Node"]["Guid"] in kept]}
-    return {"GraphData": graph, "EndNodeIds": [_id(end)]}
+    return {"GraphData": graph, "EndNodeIds": [_id(end)], "IsEnabled": True}
 
 
 def rotate_joint():

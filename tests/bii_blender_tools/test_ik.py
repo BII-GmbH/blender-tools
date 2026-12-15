@@ -1152,6 +1152,7 @@ class FeedbackGraphTest(IkTestCase):
     def test_preview_shows_the_moves(self):
         model, ids, setup, state = self._export()
         cap = model["CustomCapabilities"][0]
+        self.assertIs(cap["Implementation"]["FeedbackGraph"]["IsEnabled"], True)
         graph = cap["Implementation"]["FeedbackGraph"]["GraphData"]
         cases = [n.get("Node", n)["$case"] for n in graph["Nodes"]]
         for case in ("MoveRevoluteJointNode", "MovePrismaticJointNode", "AbortNode"):
@@ -1293,6 +1294,7 @@ class FeedbackGraphTest(IkTestCase):
         # Lift and Deliver: their checks as Report Error, then Move Arm; nothing after it
         for cap_id in (crane_type.LIFT, crane_type.DELIVER):
             fb = impls[cap_id]["Implementation"]["FeedbackGraph"]
+            self.assertIs(fb["IsEnabled"], True)
             graph = fb["GraphData"]
             cases = {n.get("Node", n)["Id"]["Guid"]: n.get("Node", n)["$case"] for n in graph["Nodes"]}
             self.assertEqual(sorted(cases.values()).count("ReportError"), 1)

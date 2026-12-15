@@ -947,7 +947,7 @@ def build_graph(spec, feedback=False, mode=None):
         g.nodes[end] = Node(end, None, "End", [IS_VALID_OUTPUT[0]["Id"]["Guid"]], [], True, [], "node", None)
         for node, slot in exits:
             g.then(node, end, slot)
-        return g, {"GraphData": _graph_json(g, start, outputs, variables), "EndNodeIds": [{"Guid": end}]}
+        return g, {"GraphData": _graph_json(g, start, outputs, variables), "EndNodeIds": [{"Guid": end}], "IsEnabled": True}
 
     # ---- moves: For Each entry of the result dictionaries one process, collected in Processes
     g.section = "Move the joints"
