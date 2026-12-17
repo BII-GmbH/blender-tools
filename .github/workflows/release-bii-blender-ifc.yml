@@ -1,0 +1,27 @@
+name: Release BII IFC Importer
+
+on:
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: Mark as pre-release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/test-bii-blender-ifc.yml
+  release:
+    needs: verify
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-extension.yml
+    with:
+      extension_dir: plugins/bii_blender_ifc
+      tag_prefix: bii_blender_ifc
+      title: BII IFC Importer
+      prerelease: ${{ inputs.prerelease }}
+      tested_artifact: ifc-packages

@@ -1,6 +1,6 @@
 # Checks for every pull request and every push to main: the public-content check, Ruff
 # (fails on undefined names and syntax errors, warns on unused code) and the Blender test
-# suites of BII Tools and BII Import.
+# suites of BII Tools, BII Import and BII IFC Importer.
 # Runs in a few minutes; Blender and the test wheels are cached.
 
 name: Checks
@@ -83,3 +83,6 @@ jobs:
 
       - name: Test BII Import
         run: blender/blender -b --factory-startup --python-exit-code 1 --python tests/bii_blender_import/run_in_blender.py
+
+  ifc:
+    uses: ./.github/workflows/test-bii-blender-ifc.yml

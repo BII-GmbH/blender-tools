@@ -35,6 +35,10 @@ on:
       prerelease:
         type: boolean
         default: false
+      tested_artifact:
+        description: ZIP artifact from a successful test job in this run
+        type: string
+        default: ""
 
 env:
   BLENDER_URL: https://download.blender.org/release/Blender5.2/blender-5.2.2-linux-x64.tar.xz
@@ -106,6 +110,7 @@ jobs:
           fi
 
       - name: Install Blender
+        if: inputs.tested_artifact == ''
         run: |
           sudo apt-get update
           sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1
@@ -113,9 +118,17 @@ jobs:
           curl -sSL "$BLENDER_URL" | tar -xJ -C blender --strip-components=1
 
       - name: Build
+        if: inputs.tested_artifact == ''
         env:
           DIR: ${{ steps.version.outputs.dir }}
         run: python scripts/build_extension.py "$DIR" --blender blender/blender --output dist
+
+      - name: Retrieve tested ZIPs
+        if: inputs.tested_artifact != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.tested_artifact }}
+          path: dist
 
       - name: Write release notes
         if: steps.existing.outputs.release == 'false'
@@ -182,7 +195,7 @@ jobs:
           {
             echo "The latest version of every plugin in this repository. Each plugin's release workflow updates this release."
             echo
-            echo "Download the zip of the plugin you need (for BII Import, the one for your system) and install it in Blender with"
+            echo "Download the zip for your plugin and system and install it in Blender with"
             echo "Edit > Preferences > Get Extensions > Install from Disk. The changes of each version are in the plugin's own release."
             echo
             echo "## Files"
