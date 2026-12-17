@@ -1,0 +1,72 @@
+name: Build and test BII IFC Importer
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Test wheel selection
+        run: python -m unittest discover -s tests -p test_build_extension.py
+      - name: Build platform ZIPs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1
+          mkdir blender
+          curl -fsSL --retry 3 https://download.blender.org/release/Blender5.2/blender-5.2.2-linux-x64.tar.xz | tar -xJ -C blender --strip-components=1
+          python scripts/build_extension.py plugins/bii_blender_ifc --blender blender/blender
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ifc-packages
+          path: dist/bii_blender_ifc-*.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+        blender: ["5.2.2", "5.3.1"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ifc-packages
+          path: dist
+      - name: Install ZIP and run synthetic IFC tests
+        shell: bash
+        env:
+          VERSION: ${{ matrix.blender }}
+        run: |
+          base="https://download.blender.org/release/Blender${VERSION%.*}/blender-$VERSION"
+          case "$RUNNER_OS" in
+            Linux)
+              sudo apt-get update
+              sudo apt-get install -y libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1
+              curl -fsSL --retry 3 "$base-linux-x64.tar.xz" | tar -xJ
+              exe="blender-$VERSION-linux-x64/blender"
+              ;;
+            Windows)
+              curl -fsSL --retry 3 "$base-windows-x64.zip" -o blender.zip
+              7z x blender.zip -bso0
+              exe="blender-$VERSION-windows-x64/blender.exe"
+              ;;
+            macOS)
+              curl -fsSL --retry 3 "$base-macos-arm64.dmg" -o blender.dmg
+              hdiutil attach blender.dmg -nobrowse -mountpoint "$RUNNER_TEMP/blender"
+              exe="$RUNNER_TEMP/blender/Blender.app/Contents/MacOS/Blender"
+              ;;
+          esac
+          "$exe" -b --factory-startup --python-exit-code 1 --python tests/bii_blender_ifc/run_in_blender.py

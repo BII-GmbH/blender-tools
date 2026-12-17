@@ -29,7 +29,8 @@ def download_wheel(wheel_path):
     # "py3-none" wheels fit any Python 3 (3.11 is the oldest in Blender 4.2+);
     # compressed platform tags ("manylinux_2_27_x86_64.manylinux_2_28_x86_64")
     # list several platforms.
-    python_version = "3.11" if python_tag.startswith("py") else python_tag.removeprefix("cp")
+    # IfcOpenShell uses py313 even for its platform-specific native wheels.
+    python_version = "3.11" if "py3" in python_tag.split(".") else python_tag[2:]
     abi = [] if abi_tag == "none" else ["--abi", abi_tag]
     platforms = [arg for tag in platform_tag.split(".") for arg in ("--platform", tag)]
     print(f"Downloading {filename}", flush=True)
