@@ -87,6 +87,7 @@ class ImportIFC(bpy.types.Operator, ImportHelper):
         units = context.scene.unit_settings
         scale = units.scale_length if units.system != "NONE" else 1.0
         counts = Counter()
+        skipped = Counter()
         cache = {}
         objects = []
         parent = None
@@ -98,7 +99,7 @@ class ImportIFC(bpy.types.Operator, ImportHelper):
             from .reader import read
 
             for data in read(
-                str(path), counts, wm.progress_update, self.import_materials
+                str(path), counts, skipped, wm.progress_update, self.import_materials
             ):
                 try:
                     obj, transform, world, messages = add_mesh(data, scale, self, cache)
@@ -111,8 +112,10 @@ class ImportIFC(bpy.types.Operator, ImportHelper):
                 if messages:
                     print("BII IFC", obj.name, ", ".join(messages))
             if not objects:
+                classes = ", ".join(f"{kind} ({n})" for kind, n in skipped.most_common())
                 raise ValueError(
                     f"No physical meshes found ({counts['skipped']} skipped, {counts['failed']} failed)"
+                    + (f". Skipped classes: {classes}" if classes else "")
                 )
             extents = np.array([pair for _, _, pair in objects])
             center = (extents[:, 0].min(axis=0) + extents[:, 1].max(axis=0)) * 0.5

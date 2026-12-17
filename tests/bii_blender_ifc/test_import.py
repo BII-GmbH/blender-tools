@@ -11,7 +11,7 @@ import numpy as np
 import bmesh
 
 
-def sample(schema, prefix, styled=False):
+def sample(schema, prefix, styled=False, spatial=False):
     f = project.create_file(version=schema)
     if schema == "IFC2X3":
         import ifcopenshell.api.owner as owner
@@ -44,6 +44,18 @@ def sample(schema, prefix, styled=False):
         )
         geometry.edit_object_placement(f, product=obj, matrix=matrix)
         return obj
+
+    if spatial:
+        building = box("IfcBuilding", 4, 2, 3, 10, 5, 0)
+        box("IfcSpace", 4, 2, 3, 10, 5, 0)
+        box("IfcAnnotation", 4, 2, 3, 10, 5, 0)
+        box("IfcVirtualElement", 4, 2, 3, 10, 5, 0)
+        site = api.create_entity(f, ifc_class="IfcSite")
+        bounds = f.createIfcBoundingBox(f.createIfcCartesianPoint((0., 0., 0.)), 4., 2., 3.)
+        rep = f.createIfcShapeRepresentation(body, "Box", "BoundingBox", [bounds])
+        geometry.assign_representation(f, product=site, representation=rep)
+        f.write(str(path))
+        return f, building
 
     wall = box("IfcWall", 4, 0.2, 3, 10, 5, 0)
     opening = box("IfcOpeningElement", 1, 0.4, 1, 10.1, 6, 1)
@@ -137,3 +149,17 @@ for obj in (raw, fixed):
     points = np.array([obj.matrix_basis @ v.co for v in obj.data.vertices])
     assert np.allclose(points.min(axis=0), [-0.1, -2, -1.5], atol=1e-5)
     assert np.allclose(points.max(axis=0), [0.1, 2, 1.5], atol=1e-5)
+
+
+model, building = sample("IFC4", None, spatial=True)
+assert run() == {"FINISHED"}
+child, = bpy.context.active_object.children
+assert np.allclose(child.dimensions, [4, 2, 3])
+building.Representation = None
+model.write(str(path))
+try:
+    run()
+except RuntimeError as err:
+    assert "IfcBuilding" in str(err) and "IfcSpace" in str(err)
+else:
+    raise AssertionError("Expected a diagnostic listing skipped classes")
