@@ -31,6 +31,26 @@ Never commit any of these:
 
 `python scripts/check_public.py` catches the obvious cases. CI runs it; run it yourself first.
 
+## Git and collaboration
+
+- Check the working tree before editing. Preserve existing changes and untracked files.
+- Use a separate branch for each task and a separate worktree for concurrent work.
+  Never develop directly on `main` or force-push a shared branch.
+- Stage only files or changes that belong to the task. Report unrelated problems separately.
+- Get explicit approval before merging a PR or publishing a release.
+
+## Working with agents
+
+- Check existing implementations first. Discuss major architectural changes before coding.
+- Make routine implementation decisions independently. Explain assumptions that affect behavior.
+
+## Pull requests
+
+- Open PRs as drafts by default. Mark them ready when requesting approval.
+- Describe the problem, the solution and any breaking changes or known limitations.
+- List the checks you ran and their results. Say what remains unverified.
+- Write commit messages that make sense as release notes.
+
 ## Code
 
 - Keep it simple. No abstraction until a second real caller needs it. Some UX roughness is
