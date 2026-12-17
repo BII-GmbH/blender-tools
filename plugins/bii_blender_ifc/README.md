@@ -1,5 +1,7 @@
 # BII IFC Importer
 
+Maintainer: Tobias Brandner-Thews
+
 ## Installation
 
 Use Blender 5.2 or 5.3. Download the ZIP for your system from [All plugins](https://github.com/BII-GmbH/blender-tools/releases/latest).
@@ -26,11 +28,13 @@ In Object Mode choose File → Import → Industry Foundation Classes (.ifc). Ea
 - **Limited Dissolve** defaults to 0.1°. Disable to retain triangles. Cleanup uses temporary copies and rejects changes that fail validation.
 - **Import Materials** copies opaque surface colors to the viewport and Principled shader. In Solid shading choose Color → Material, or use Material Preview. Lighting and color management affect rendered appearance. Transparency and textures are omitted.
 
-Only plain IFC files are supported. Spaces, spatial containers, annotations and subtraction features are omitted. Skipped counts include products without geometry. Large imports can block the interface. Check the system console for repair details.
+Only plain IFC files are supported. The importer reads Body geometry even when an exporter assigns it directly to a building or another spatial container. It skips spaces, annotations, virtual elements, subtraction features and products with only bounding boxes or reference geometry. If no meshes are imported, the error lists skipped IFC classes and counts. Large imports can block the interface. Check the system console for repair details.
 
 The add-on code is GPL-3.0-or-later. Bundled third-party wheels retain their own licenses and notices. IfcOpenShell 0.9.0.post1 is LGPL licensed (https://github.com/IfcOpenShell/IfcOpenShell). NumPy comes from Blender. No network connection is needed at import time.
 
 ## Building and testing
+
+Keep local test models in this plugin's `examples/` folder. Git and the ZIP builder ignore the entire folder.
 
 From the repository root with Python 3.11+ including pip and Blender on PATH, run
 

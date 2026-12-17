@@ -14,16 +14,30 @@ def colors(geometry):
     ]
 
 
-def read(path, counts, progress, materials=True):
+def has_body(item):
+    if not item.Representation or any(
+        item.is_a(kind) for kind in (
+            "IfcSpace", "IfcAnnotation", "IfcFeatureElementSubtraction", "IfcVirtualElement"
+        )
+    ):
+        return False
+    for rep in item.Representation.Representations:
+        if rep.RepresentationType == "BoundingBox":
+            continue
+        if (rep.RepresentationIdentifier or "").casefold() == "body":
+            return True
+        # Some exporters omit the identifier on ordinary physical elements.
+        if not rep.RepresentationIdentifier and (item.is_a("IfcElement") or item.is_a("IfcProxy")):
+            return True
+    return False
+
+
+def read(path, counts, skipped, progress, materials=True):
     model = ifcopenshell.open(path)
     products = []
     for item in model.by_type("IfcProduct"):
-        if (
-            not item.Representation
-            or not (item.is_a("IfcElement") or item.is_a("IfcProxy"))
-            or item.is_a("IfcFeatureElementSubtraction")
-            or item.is_a("IfcVirtualElement")
-        ):
+        if not has_body(item):
+            skipped[item.is_a()] += 1
             counts["skipped"] += 1
             continue
         products.append(item)
@@ -64,6 +78,7 @@ def read(path, counts, progress, materials=True):
                             rgb = []
                         yield vertices, faces, matrix, rgb
                     else:
+                        skipped[model.by_id(shape.id).is_a()] += 1
                         counts["skipped"] += 1
             progress(iterator.progress())
             if not iterator.next():

@@ -1,9 +1,9 @@
 schema_version = "1.0.0"
 id = "bii_blender_ifc"
-version = "1.1.1"
+version = "1.1.2"
 name = "BII IFC Importer"
 tagline = "Import IFC geometry as editable meshes"
-maintainer = "BII GmbH"
+maintainer = "Tobias Brandner-Thews"
 type = "add-on"
 website = "https://github.com/BII-GmbH/blender-tools"
 tags = ["Import-Export"]
@@ -33,4 +33,4 @@ wheels = [
 files = "Read the selected IFC model"
 
 [build]
-paths_exclude_pattern = ["__pycache__/", "*.zip", ".ruff_cache/"]
+paths_exclude_pattern = ["__pycache__/", "*.zip", ".ruff_cache/", ".gitignore", "/examples/"]
